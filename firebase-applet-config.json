@@ -1,1 +1,12 @@
-{}
+{
+  "projectId": "rare-tower-15zxv",
+  "appId": "1:804745887033:web:bd5f41f7ca57c56b107ce8",
+  "apiKey": "AIzaSyD1sgl2nhhz3FPqMhymMCR5bPk-blDo8SM",
+  "authDomain": "rare-tower-15zxv.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-remixcrystalcoun-6c6d26cd-22b1-42c8-be37-ff742a6c68c2",
+  "storageBucket": "rare-tower-15zxv.firebasestorage.app",
+  "messagingSenderId": "804745887033",
+  "measurementId": "",
+  "oAuthClientId": "804745887033-be5vjretd6un8llrnpsehihj5sm1jlov.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

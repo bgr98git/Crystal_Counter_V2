@@ -46,6 +46,13 @@ import {
 import { playCounterChime, UI_COPY } from '../lib/i18n';
 import { BillReadyModal } from './BillReadyModal';
 import { UdharSummaryPanel } from './UdharSummaryPanel';
+import {
+  buildUnitMismatchWarning,
+  checkUnrealisticLine,
+  QUANTITY_WARNING_COPY,
+  resolveSpokenQuantity,
+  type QuantityWarning,
+} from '../lib/quantityGuard';
 
 interface UnmatchedItem extends VoiceSaleItem {
   tempId: string;
@@ -145,6 +152,9 @@ export function BillingDesk({
   const [customerGstin, setCustomerGstin] = useState('');
   const [billItems, setBillItems] = useState<BillItem[]>([]);
   const [unmatchedItems, setUnmatchedItems] = useState<UnmatchedItem[]>([]);
+  const [quantityNotes, setQuantityNotes] = useState<Record<string, { text: string; approx?: boolean }>>({});
+  const [unitMismatchWarnings, setUnitMismatchWarnings] = useState<Record<string, QuantityWarning>>({});
+  const [approvedQtyOverrides, setApprovedQtyOverrides] = useState<Record<string, number>>({});
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [promiseDate, setPromiseDate] = useState('');
   const [confirmStep, setConfirmStep] = useState(false);
@@ -192,6 +202,35 @@ export function BillingDesk({
   }, [matchedCustomer, customerPhone, customerGstin]);
 
   const gstCalc = useMemo(() => calculateBillGst(billItems), [billItems]);
+
+  const activeQuantityWarnings = useMemo(() => {
+    const warnings: QuantityWarning[] = [];
+    for (const item of billItems) {
+      if (item.qty <= 0) continue;
+      const mismatch = unitMismatchWarnings[item.productId];
+      if (mismatch) {
+        warnings.push({
+          ...mismatch,
+          currentQty: item.qty,
+          amount: roundMoney(item.qty * item.price),
+        });
+        continue;
+      }
+      if (approvedQtyOverrides[item.productId] === item.qty) continue;
+      const prod = products.find((p) => p.id === item.productId);
+      const unrealistic = checkUnrealisticLine({
+        productId: item.productId,
+        productName: item.name,
+        qty: item.qty,
+        unit: item.unit,
+        price: item.price,
+        stock: prod?.stock,
+        locale,
+      });
+      if (unrealistic) warnings.push(unrealistic);
+    }
+    return warnings;
+  }, [billItems, unitMismatchWarnings, approvedQtyOverrides, products, locale]);
 
   const pendingUdharCustomers = useMemo(
     () =>
@@ -255,6 +294,18 @@ export function BillingDesk({
   const updateLineQty = (productId: string, rawQty: string) => {
     const num = Number(rawQty);
     setConfirmStep(false);
+    setUnitMismatchWarnings((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+    setApprovedQtyOverrides((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
     if (!Number.isFinite(num) || num <= 0) {
       setBillItems((prev) =>
         prev.map((it) => (it.productId === productId ? { ...it, qty: 0, amount: 0 } : it)),
@@ -270,16 +321,90 @@ export function BillingDesk({
     );
   };
 
+  const applySuggestedQty = (productId: string, qty: number) => {
+    setConfirmStep(false);
+    setBillError(null);
+    setUnitMismatchWarnings((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+    setApprovedQtyOverrides((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+    setBillItems((prev) =>
+      prev.map((it) =>
+        it.productId === productId
+          ? { ...it, qty: Math.round(qty * 1000) / 1000, amount: roundMoney(qty * it.price) }
+          : it,
+      ),
+    );
+  };
+
+  const keepWarningQty = (productId: string, qty: number) => {
+    setBillError(null);
+    setUnitMismatchWarnings((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+    setApprovedQtyOverrides((prev) => ({ ...prev, [productId]: qty }));
+  };
+
   const removeLine = (productId: string) => {
     setConfirmStep(false);
     setBillItems((prev) => prev.filter((it) => it.productId !== productId));
+    setQuantityNotes((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+    setUnitMismatchWarnings((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+    setApprovedQtyOverrides((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
   };
 
   const mapUnmatchedToProduct = (tempId: string, productId: string) => {
     const unmatched = unmatchedItems.find((u) => u.tempId === tempId);
     const product = products.find((p) => p.id === productId);
     if (!unmatched || !product) return;
-    addProductToBill(product, unmatched.qty);
+    const resolved = resolveSpokenQuantity(unmatched.qty, unmatched.unit, product.unit);
+    addProductToBill(product, resolved.qty);
+    if (resolved.convertedFrom) {
+      setQuantityNotes((prev) => ({
+        ...prev,
+        [product.id]: {
+          text: `${QUANTITY_WARNING_COPY[locale].convertedPrefix} ${resolved.convertedFrom}`,
+          approx: resolved.approxCrossMeasure,
+        },
+      }));
+    }
+    if (resolved.unitMismatch) {
+      setUnitMismatchWarnings((prev) => ({
+        ...prev,
+        [product.id]: buildUnitMismatchWarning({
+          product,
+          spokenQty: resolved.unitMismatch!.spokenQty,
+          spokenUnit: resolved.unitMismatch!.spokenUnit,
+          locale,
+        }),
+      }));
+    }
     setUnmatchedItems((prev) => prev.filter((u) => u.tempId !== tempId));
   };
 
@@ -293,6 +418,9 @@ export function BillingDesk({
     setCustomerGstin('');
     setBillItems([]);
     setUnmatchedItems([]);
+    setQuantityNotes({});
+    setUnitMismatchWarnings({});
+    setApprovedQtyOverrides({});
     setPaymentMethod('cash');
     setPromiseDate('');
     setConfirmStep(false);
@@ -395,13 +523,30 @@ export function BillingDesk({
 
     const newBillLines: BillItem[] = [];
     const newUnmatched: UnmatchedItem[] = [];
+    const newQtyNotes: Record<string, { text: string; approx?: boolean }> = {};
+    const newMismatches: Record<string, QuantityWarning> = {};
 
     for (const spoken of data.items) {
       const found = matchProductByName(spoken.name, products);
       if (found) {
+        const resolved = resolveSpokenQuantity(spoken.qty, spoken.unit, found.unit);
+        if (resolved.convertedFrom) {
+          newQtyNotes[found.id] = {
+            text: `${QUANTITY_WARNING_COPY[locale].convertedPrefix} ${resolved.convertedFrom}`,
+            approx: resolved.approxCrossMeasure,
+          };
+        }
+        if (resolved.unitMismatch) {
+          newMismatches[found.id] = buildUnitMismatchWarning({
+            product: found,
+            spokenQty: resolved.unitMismatch.spokenQty,
+            spokenUnit: resolved.unitMismatch.spokenUnit,
+            locale,
+          });
+        }
         const existingIdx = newBillLines.findIndex((i) => i.productId === found.id);
         if (existingIdx >= 0) {
-          const nextQty = roundMoney(newBillLines[existingIdx].qty + spoken.qty);
+          const nextQty = Math.round((newBillLines[existingIdx].qty + resolved.qty) * 1000) / 1000;
           newBillLines[existingIdx] = {
             ...newBillLines[existingIdx],
             qty: nextQty,
@@ -411,10 +556,10 @@ export function BillingDesk({
           newBillLines.push({
             productId: found.id,
             name: found.name,
-            qty: roundMoney(spoken.qty),
+            qty: resolved.qty,
             unit: found.unit,
             price: found.price,
-            amount: roundMoney(spoken.qty * found.price),
+            amount: roundMoney(resolved.qty * found.price),
             gstRate: FIXED_GST_RATE,
             hsnCode: '',
           });
@@ -429,6 +574,9 @@ export function BillingDesk({
 
     setBillItems(newBillLines.slice(0, 30));
     setUnmatchedItems(newUnmatched);
+    setQuantityNotes(newQtyNotes);
+    setUnitMismatchWarnings(newMismatches);
+    setApprovedQtyOverrides({});
   };
 
   const sendToGemini = async (payload: {
@@ -544,6 +692,10 @@ export function BillingDesk({
       setBillError('Please match or remove the unrecognized spoken items above before saving.');
       return;
     }
+    if (activeQuantityWarnings.length > 0) {
+      setBillError(QUANTITY_WARNING_COPY[locale].resolveBeforeSave);
+      return;
+    }
     if (!confirmStep) {
       setConfirmStep(true);
       return;
@@ -570,6 +722,9 @@ export function BillingDesk({
       }
       setReadyBill(created);
       setBillItems([]);
+      setQuantityNotes({});
+      setUnitMismatchWarnings({});
+      setApprovedQtyOverrides({});
       setPromiseDate('');
       setConfirmStep(false);
       setCommandText('');
@@ -1109,6 +1264,55 @@ export function BillingDesk({
                         </div>
                       )}
 
+                      {/* Quantity / Unit Sanity Warnings (only shown when needed) */}
+                      {activeQuantityWarnings.length > 0 && (
+                        <div className="p-4 rounded-xl bg-[#fef3c7] border border-[#f59e0b]/45 space-y-2.5">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-[#78350f]">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            {QUANTITY_WARNING_COPY[locale].title}
+                          </div>
+                          {activeQuantityWarnings.map((warn) => (
+                            <div
+                              key={warn.productId}
+                              className="bg-white/90 rounded-lg px-3 py-2.5 text-xs space-y-2 border border-[#f59e0b]/30"
+                            >
+                              <p className="text-[#78350f] font-medium leading-snug">
+                                {warn.reason}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {warn.suggestions.map((opt) => (
+                                  <button
+                                    key={opt.label}
+                                    type="button"
+                                    onClick={() => applySuggestedQty(warn.productId, opt.qty)}
+                                    className="px-2.5 py-1 rounded-lg bg-[#6e1c24] text-[#f6e7c5] font-semibold hover:bg-[#4f1218] transition-colors"
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                                {warn.kind === 'unrealistic' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => keepWarningQty(warn.productId, warn.currentQty)}
+                                    className="px-2.5 py-1 rounded-lg bg-white border border-[#c9973e] text-[#241710] font-semibold hover:bg-[#f6e7c5] transition-colors"
+                                  >
+                                    {QUANTITY_WARNING_COPY[locale].keepAsIs} {warn.currentQty}{' '}
+                                    {warn.unit}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => removeLine(warn.productId)}
+                                  className="px-2 py-1 text-[#991b1b] font-medium hover:underline"
+                                >
+                                  {QUANTITY_WARNING_COPY[locale].remove}
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       {/* Line Items Table */}
                       {billItems.length === 0 ? (
                         <div className="py-12 text-center border-2 border-dashed border-[#d8c8aa] rounded-xl bg-white/55">
@@ -1143,6 +1347,14 @@ export function BillingDesk({
                                     <p className="font-medium text-[#241710] leading-tight">
                                       {item.name}
                                     </p>
+                                    {quantityNotes[item.productId] && (
+                                      <p className="text-[10px] text-[#8c7b6d] mt-0.5 leading-tight">
+                                        {quantityNotes[item.productId].text}
+                                        {quantityNotes[item.productId].approx
+                                          ? ` (${QUANTITY_WARNING_COPY[locale].approxNote})`
+                                          : ''}
+                                      </p>
+                                    )}
                                   </td>
                                   <td className="py-2.5 px-2 text-right whitespace-nowrap">
                                     <input
