@@ -11,14 +11,30 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 
+const GEMINI_KEY_PLACEHOLDER = 'MY_GEMINI_API_KEY';
+
+function resolveGeminiApiKey(): string | null {
+  const primary = process.env.MY_GEMINI_API_KEY?.trim();
+  if (primary && primary !== GEMINI_KEY_PLACEHOLDER) {
+    return primary;
+  }
+  const fallback = process.env.GEMINI_API_KEY?.trim();
+  if (fallback && fallback !== GEMINI_KEY_PLACEHOLDER) {
+    return fallback;
+  }
+  return null;
+}
+
+const initialGeminiApiKey = resolveGeminiApiKey();
+
 const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey: initialGeminiApiKey ?? undefined,
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
 // Audio TTS requires v1beta
 const audioAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
+  apiKey: initialGeminiApiKey ?? undefined,
   apiVersion: 'v1beta',
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
@@ -93,7 +109,13 @@ INTENTS
    - payment_method: "cash" | "upi" | null (use null if not spoken; do NOT guess)
    - transcript: what you heard, in the original language
    - language: "hi" | "gu" | "en" | "mixed"
-3. Unclear / silent / noisy / no usable customer name AND no usable item or payment words: intent = "error"
+3. Read-only Udhar query: intent = "query"
+   Include:
+   - query_type: "all_udhar" | "customer_udhar"
+   - customer_name: string or null (keep as spoken with title when query_type is "customer_udhar"; null for "all_udhar"; NEVER invent a customer name)
+   - transcript: what you heard, in the original language
+   - language: "hi" | "gu" | "en" | "mixed"
+4. Unclear / silent / noisy / no usable customer name AND no usable item, payment, or query words: intent = "error"
    Include error = "unclear", transcript (what you heard, if anything), message_en = "Sorry, I did not understand. Please speak again.", message_hi = "माफ़ कीजिए, मैं समझ नहीं पाया। कृपया फिर से बोलिए।", message_gu = "માફ કરશો, મને સમજાયું નહીં. કૃપા કરીને ફરી બોલો."
 
 RULES
@@ -101,27 +123,63 @@ RULES
 2. Convert spoken numbers in any language to digits (e.g. "dedh" = 1.5, "dhai" = 2.5, "adhu" / "aadha" = 0.5, "paav" = 0.25 with unit kg, "bey" / "be" / "do" = 2, "tran" / "teen" = 3, "ek" = 1, "so" / "sau" = 100, "pachas" = 50, "baso" = 200).
 3. Do NOT guess or invent prices. Prices come from the database, not from you. Only include a "price" field on an item if the shopkeeper clearly stated a price for that item.
 4. Detect payment words: "udhar", "baki", "khata ma", "ઉધાર", "उधार" = udhar. "cash", "rokda", "રોકડા", "नकद" = cash. "UPI", "PhonePe", "GPay", "Paytm", "online" = upi. If nothing is said, use null.
-5. Detect a customer name from patterns like "RameshBhai", "Sunita ben", "Suresh ji", "Nirja Patel". Keep the name as spoken, with the title. If no name is given, use null. Do not invent one.
+5. Detect a customer name from patterns like "RameshBhai", "Sunita ben", "Suresh ji", "Nirja Patel", "Nehaben", "નેહાબેન". Keep the name as spoken, with the title. If no name is given, use null. Do not invent one.
 6. Phrases like "lai gya", "le gaya", "laya", "લીધી", "લઈ ગયા", "ले गए", "ली", "liya" mean the customer took the items (a sale).
 7. Payment phrases (Gujarati, Hindi, Hinglish, English): "chukavani kari didhi", "chukavani kari", "chukavi didhi", "chukvyu", "chukavyu", "paisa chukavi didha", "paisa aapi didha", "paisa pachha aapya", "bharya", "bhari didhu", "jama karya", "jama kiya", "paise diye", "paisa de diye", "hisab chukta", "udhar chukta", "udhar pachhu aapyu", "ચૂકવણી કરી દીધી", "ચૂકવી દીધા", "પૈસા આપી દીધા", "पैसे चुका दिए", "उधार चुका दिया", "hisab clear", "paid", "settled", "paisa aapya", "पैसे दिए", "जमा", "jama".
-   A sentence with a customer name plus ANY of these payment phrases is ALWAYS a "payment" intent, NEVER an error. Return an error only when there is no usable customer name AND no usable item or payment words.
+   A sentence with a customer name plus ANY of these payment phrases is ALWAYS a "payment" intent, NEVER an error. Return an error only when there is no usable customer name AND no usable item, payment, or query words.
 8. If the shopkeeper says the customer paid everything or cleared the dues without a number, return "amount": null and "settle_full": true. If an amount is spoken, return it as a number and "settle_full": false. Do NOT invent an amount or payment_method.
-9. Never ask follow-up questions. Always return the JSON object only.
-10. If only part of the speech is clear, extract the clear items or payment details and leave out the unclear ones.
+9. QUERY RULE: A sentence that ASKS to see, show, tell, or display information is ALWAYS intent "query", NEVER a sale or payment.
+   Query words: "batavo", "batao", "dikhao", "dekhao", "show", "display", "kitna", "ketlu", "ketla", "baki", "pending", "balance", "hisab", "summary", "history", "ledger", "statement", "report", "બતાવો", "કેટલું", "કેટલા", "બાકી", "હિસાબ", "दिखाओ", "बताओ", "कितना", "बाकी", "हिसाब".
+   - Use query_type "all_udhar" when asking about all customers or total pending Udhar (or when no customer name is clear).
+   - Use query_type "customer_udhar" when a customer name is spoken. Keep the name as spoken with its title in customer_name.
+   - A query sentence must NEVER return the "unclear" error unless nothing is understandable.
+10. Never ask follow-up questions. Always return the JSON object only.
+11. If only part of the speech is clear, extract the clear items, payment details, or query details and leave out the unclear ones.
 
 EXAMPLES
 Input: "Nirja patel paisa ni chukavani kari didhi"
 Output: {"intent":"payment","customer_name":"Nirja Patel","amount":null,"settle_full":true,"payment_method":null,"transcript":"Nirja patel paisa ni chukavani kari didhi","language":"gu"}
 
 Input: "Ramesh bhai 200 rupiya UPI thi chukavya"
-Output: {"intent":"payment","customer_name":"Ramesh bhai","amount":200,"settle_full":false,"payment_method":"upi","transcript":"Ramesh bhai 200 rupiya UPI thi chukavya","language":"mixed"}`;
+Output: {"intent":"payment","customer_name":"Ramesh bhai","amount":200,"settle_full":false,"payment_method":"upi","transcript":"Ramesh bhai 200 rupiya UPI thi chukavya","language":"mixed"}
+
+Input: "Rameshbhai 2 kg sugar"
+Output: {"intent":"sale","customer_name":"Rameshbhai","items":[{"name":"sugar","qty":2,"unit":"kg"}],"payment_method":null,"transcript":"Rameshbhai 2 kg sugar","language":"mixed"}
+
+Input: "ketla Udhar customer che tenu pending amount display karo"
+Output: {"intent":"query","query_type":"all_udhar","customer_name":null,"transcript":"ketla Udhar customer che tenu pending amount display karo","language":"gu"}
+
+Input: "all pending udhar batao"
+Output: {"intent":"query","query_type":"all_udhar","customer_name":null,"transcript":"all pending udhar batao","language":"mixed"}
+
+Input: "kitne logon ka udhar baki hai"
+Output: {"intent":"query","query_type":"all_udhar","customer_name":null,"transcript":"kitne logon ka udhar baki hai","language":"hi"}
+
+Input: "કેટલા ગ્રાહકોનું ઉધાર બાકી છે"
+Output: {"intent":"query","query_type":"all_udhar","customer_name":null,"transcript":"કેટલા ગ્રાહકોનું ઉધાર બાકી છે","language":"gu"}
+
+Input: "Nehaben ni Udhari batavo"
+Output: {"intent":"query","query_type":"customer_udhar","customer_name":"Nehaben","transcript":"Nehaben ni Udhari batavo","language":"gu"}
+
+Input: "Neha ben ka hisab dikhao"
+Output: {"intent":"query","query_type":"customer_udhar","customer_name":"Neha ben","transcript":"Neha ben ka hisab dikhao","language":"hi"}
+
+Input: "Show Ramesh bhai udhar"
+Output: {"intent":"query","query_type":"customer_udhar","customer_name":"Ramesh bhai","transcript":"Show Ramesh bhai udhar","language":"en"}
+
+Input: "નેહાબેન નો ઉધાર બતાવો"
+Output: {"intent":"query","query_type":"customer_udhar","customer_name":"નેહાબેન","transcript":"નેહાબેન નો ઉધાર બતાવો","language":"gu"}`;
 
 const VOICE_RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
     intent: {
       type: 'string',
-      enum: ['sale', 'payment', 'error'],
+      enum: ['sale', 'payment', 'query', 'error'],
+    },
+    query_type: {
+      type: ['string', 'null'],
+      enum: ['all_udhar', 'customer_udhar', null],
     },
     customer_name: {
       type: ['string', 'null'],
@@ -235,16 +293,16 @@ async function startServer() {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       ok: true,
-      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+      hasGeminiKey: Boolean(resolveGeminiApiKey()),
     });
   });
 
   app.post('/api/voice/parse', async (req: Request, res: Response) => {
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      const apiKey = resolveGeminiApiKey();
+      if (!apiKey) {
         res.status(500).json({
-          error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
+          error: 'MY_GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
         });
         return;
       }
@@ -319,7 +377,7 @@ async function startServer() {
           ? parsed.transcript.trim().slice(0, 600)
           : fallbackTranscript;
 
-      if (!parsed || !['sale', 'payment', 'error'].includes(String(parsed.intent))) {
+      if (!parsed || !['sale', 'payment', 'query', 'error'].includes(String(parsed.intent))) {
         res.json(buildErrorPayload(parsedTranscript));
         return;
       }
@@ -334,6 +392,24 @@ async function startServer() {
         : 'mixed';
 
       const transcript = parsedTranscript;
+
+      if (parsed.intent === 'query') {
+        const customerName =
+          typeof parsed.customer_name === 'string' && parsed.customer_name.trim().length > 0
+            ? parsed.customer_name.trim().slice(0, 80)
+            : null;
+        const queryType =
+          parsed.query_type === 'customer_udhar' && customerName ? 'customer_udhar' : 'all_udhar';
+
+        res.json({
+          intent: 'query',
+          query_type: queryType,
+          customer_name: queryType === 'customer_udhar' ? customerName : null,
+          transcript,
+          language,
+        });
+        return;
+      }
 
       if (parsed.intent === 'payment') {
         const customerName =
@@ -424,7 +500,7 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'Failed to process voice command with Gemini API.';
       if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED') || message.includes('403')) {
         res.status(403).json({
-          error: 'Gemini API key error. Please verify GEMINI_API_KEY in Settings > Secrets.',
+          error: 'Gemini API key error. Please verify MY_GEMINI_API_KEY in Settings > Secrets.',
         });
         return;
       }
@@ -442,10 +518,10 @@ async function startServer() {
 
   app.post('/api/tts', async (req: Request, res: Response) => {
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
-      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      const apiKey = resolveGeminiApiKey();
+      if (!apiKey) {
         res.status(500).json({
-          error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
+          error: 'MY_GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
         });
         return;
       }
@@ -508,7 +584,7 @@ async function startServer() {
       const message = error instanceof Error ? error.message : 'Failed to generate speech audio.';
       if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED') || message.includes('403')) {
         res.status(403).json({
-          error: 'Gemini API key error. Please verify GEMINI_API_KEY in Settings > Secrets.',
+          error: 'Gemini API key error. Please verify MY_GEMINI_API_KEY in Settings > Secrets.',
         });
         return;
       }

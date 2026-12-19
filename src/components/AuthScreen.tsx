@@ -24,6 +24,7 @@ interface AuthScreenProps {
   onClearError: () => void;
   locale: UiLocale;
   onChangeLocale: (loc: UiLocale) => void;
+  onOpenAbout?: () => void;
 }
 
 export function AuthScreen({
@@ -36,6 +37,7 @@ export function AuthScreen({
   onClearError,
   locale,
   onChangeLocale,
+  onOpenAbout,
 }: AuthScreenProps) {
   const copy = UI_COPY[locale];
   const authCopy = AUTH_COPY[locale];
@@ -418,6 +420,16 @@ export function AuthScreen({
           </div>
         </div>
       </div>
+
+      {onOpenAbout && (
+        <button
+          type="button"
+          onClick={onOpenAbout}
+          className="mt-6 text-xs sm:text-sm font-medium text-[#e6ba62] hover:text-[#fff2cc] underline underline-offset-4 transition-colors"
+        >
+          {locale === 'hi' ? 'हमारे बारे में (About Us)' : locale === 'gu' ? 'અમારા વિશે (About Us)' : 'About Us'}
+        </button>
+      )}
     </div>
   );
 }

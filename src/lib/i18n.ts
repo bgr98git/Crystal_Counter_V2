@@ -7,6 +7,7 @@ interface LocaleCopy {
     today: string;
     dashboard: string;
     products: string;
+    about: string;
   };
   signOut: string;
   settings: string;
@@ -44,6 +45,7 @@ export const UI_COPY: Record<UiLocale, LocaleCopy> = {
       today: "Today's Summary",
       dashboard: 'Dashboard',
       products: 'Products',
+      about: 'About',
     },
     signOut: 'Logout',
     settings: 'Store Settings',
@@ -79,6 +81,7 @@ export const UI_COPY: Record<UiLocale, LocaleCopy> = {
       today: 'आज का सारांश',
       dashboard: 'डैशबोर्ड',
       products: 'सामान सूची',
+      about: 'हमारे बारे में',
     },
     signOut: 'लॉग आउट',
     settings: 'दुकान सेटिंग्स',
@@ -114,6 +117,7 @@ export const UI_COPY: Record<UiLocale, LocaleCopy> = {
       today: 'આજનો સારાંશ',
       dashboard: 'ડેશબોર્ડ',
       products: 'વસ્તુઓની યાદી',
+      about: 'અમારા વિશે',
     },
     signOut: 'લોગ આઉટ',
     settings: 'દુકાન સેટિંગ્સ',

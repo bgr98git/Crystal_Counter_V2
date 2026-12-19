@@ -66,8 +66,9 @@ import { UdharLedgerView } from './components/UdharLedgerView';
 import { TodaysSummaryView } from './components/TodaysSummaryView';
 import { DashboardView } from './components/DashboardView';
 import { ProductsView } from './components/ProductsView';
+import { AboutPage } from './components/AboutPage';
 
-type AppTab = 'counter' | 'udhar' | 'today' | 'dashboard' | 'products';
+type AppTab = 'counter' | 'udhar' | 'today' | 'dashboard' | 'products' | 'about';
 
 function CrystalCounterApp() {
   const [authReady, setAuthReady] = useState(false);
@@ -89,6 +90,7 @@ function CrystalCounterApp() {
   const [seeding, setSeeding] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AppTab>('counter');
+  const [showPublicAbout, setShowPublicAbout] = useState(false);
   const [ledgerFocusCustomerId, setLedgerFocusCustomerId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -439,17 +441,28 @@ function CrystalCounterApp() {
           </div>
         </div>
       ) : !user ? (
-        <AuthScreen
-          onGoogleSignIn={handleSignIn}
-          onUsernameLogin={handleUsernameLogin}
-          onUsernameRegister={handleUsernameRegister}
-          googleLoading={authLoading}
-          authLoading={credentialsLoading}
-          error={authError}
-          onClearError={() => setAuthError(null)}
-          locale={locale}
-          onChangeLocale={setLocale}
-        />
+        showPublicAbout ? (
+          <AboutPage
+            locale={locale}
+            onChangeLocale={setLocale}
+            isSignedIn={false}
+            onStartBilling={() => setShowPublicAbout(false)}
+            onBackToLogin={() => setShowPublicAbout(false)}
+          />
+        ) : (
+          <AuthScreen
+            onGoogleSignIn={handleSignIn}
+            onUsernameLogin={handleUsernameLogin}
+            onUsernameRegister={handleUsernameRegister}
+            googleLoading={authLoading}
+            authLoading={credentialsLoading}
+            error={authError}
+            onClearError={() => setAuthError(null)}
+            locale={locale}
+            onChangeLocale={setLocale}
+            onOpenAbout={() => setShowPublicAbout(true)}
+          />
+        )
       ) : !store ? (
         <StoreSetupView
           defaultOwnerName={user.displayName || getDisplayIdentity(user.email, '')}
@@ -463,9 +476,9 @@ function CrystalCounterApp() {
         <div className="relative z-10 min-h-screen flex flex-col">
           {/* Global Premium Header */}
           <header className="w-full px-4 md:px-7 py-3 bg-[#1d1008]/92 backdrop-blur-md border-b border-[#c9973e]/35 no-print">
-            <div className="max-w-[1440px] mx-auto flex flex-wrap xl:flex-nowrap items-center justify-between gap-4">
+            <div className="max-w-[1600px] mx-auto flex flex-wrap xl:flex-nowrap items-center justify-between gap-2.5 xl:gap-3">
               {/* Left: Logo + Store Name */}
-              <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+              <div className="flex items-center gap-2 shrink-0 min-w-0">
                 <span className="w-9 h-9 rounded-xl bg-[#6e1c24] border border-[#c9973e]/60 flex items-center justify-center shrink-0">
                   <BookOpen className="w-4 h-4 text-[#e6ba62]" />
                 </span>
@@ -477,14 +490,14 @@ function CrystalCounterApp() {
                   >
                     Crystal Counter
                   </button>
-                  <p className="text-[11px] text-[#e5d5b6] truncate max-w-[190px]">
+                  <p className="text-[11px] text-[#e5d5b6] truncate max-w-[160px]">
                     {store.storeName}
                   </p>
                 </div>
               </div>
 
-              {/* Center: Navigation Tabs */}
-              <nav className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto order-3 xl:order-2 w-full xl:w-auto pb-1 xl:pb-0">
+              {/* Center: Navigation Tabs (no horizontal scrollbar) */}
+              <nav className="flex flex-wrap items-center justify-center gap-1 order-3 xl:order-2 w-full xl:w-auto xl:flex-nowrap min-w-0">
                 {(
                   [
                     { id: 'counter', label: copy.tabs.counter },
@@ -492,13 +505,14 @@ function CrystalCounterApp() {
                     { id: 'today', label: copy.tabs.today },
                     { id: 'dashboard', label: copy.tabs.dashboard },
                     { id: 'products', label: copy.tabs.products },
+                    { id: 'about', label: copy.tabs.about },
                   ] as const
                 ).map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => setActiveTab(tab.id)}
-                    className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
+                    className={`px-2.5 xl:px-3 py-1.5 rounded-xl text-xs lg:text-[13px] font-semibold whitespace-nowrap shrink-0 transition-all ${
                       activeTab === tab.id
                         ? 'bg-[#6e1c24] text-[#f6e7c5] border border-[#c9973e]/60 shadow-sm'
                         : 'text-[#dfd0b7] hover:text-white hover:bg-white/10 border border-transparent'
@@ -509,9 +523,9 @@ function CrystalCounterApp() {
                 ))}
               </nav>
 
-              {/* Right: Live Date/Time, Locale, Sound, Store Settings, Logout */}
-              <div className="flex items-center gap-2 shrink-0 order-2 xl:order-3">
-                <div className="hidden lg:block px-3 py-1.5 rounded-lg bg-[#2b180d] border border-[#c9973e]/30 font-mono text-[11px] text-[#f6e7c5] tabular whitespace-nowrap">
+              {/* Right: Live Date/Time, Locale, Sound, Test Sound, Store Settings, Logout */}
+              <div className="flex items-center gap-1.5 shrink-0 order-2 xl:order-3">
+                <div className="hidden 2xl:block px-2.5 py-1.5 rounded-lg bg-[#2b180d] border border-[#c9973e]/30 font-mono text-[11px] text-[#f6e7c5] tabular whitespace-nowrap">
                   {formatIndianDateTime(now)}
                 </div>
 
@@ -556,12 +570,12 @@ function CrystalCounterApp() {
                   type="button"
                   disabled={!soundEnabled}
                   onClick={() => announce('test_sample')}
-                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-[#2b180d] border border-[#c9973e]/30 text-[11px] font-semibold text-[#e6ba62] hover:bg-[#442715] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1 p-2 2xl:px-2.5 rounded-lg bg-[#2b180d] border border-[#c9973e]/30 text-[11px] font-semibold text-[#e6ba62] hover:bg-[#442715] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
                   title={soundEnabled ? 'Test soundbox voice' : 'Turn sound on to test'}
                   aria-label="Test sound"
                 >
-                  <Play className="w-3 h-3 fill-current" />
-                  <span className="hidden sm:inline">Test sound</span>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span className="hidden 2xl:inline">Test sound</span>
                 </button>
 
                 <button
@@ -577,7 +591,7 @@ function CrystalCounterApp() {
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#f6e7c5] text-[#2b180d] text-xs font-semibold hover:bg-[#e6ba62] transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg bg-[#f6e7c5] text-[#2b180d] text-xs font-semibold hover:bg-[#e6ba62] transition-colors whitespace-nowrap"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{copy.signOut}</span>
@@ -590,9 +604,11 @@ function CrystalCounterApp() {
           <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 md:px-7 py-6 no-print">
             {activeTab === 'counter' && (
               <BillingDesk
+                uid={user.uid}
                 store={store}
                 products={products}
                 customers={customers}
+                bills={bills}
                 todaysSales={todaysSales}
                 totalUdhar={totalUdhar}
                 locale={locale}
@@ -640,6 +656,14 @@ function CrystalCounterApp() {
                 onDelete={handleDeleteProduct}
                 onLoadSamples={handleLoadSamples}
                 seeding={seeding}
+              />
+            )}
+
+            {activeTab === 'about' && (
+              <AboutPage
+                locale={locale}
+                isSignedIn={true}
+                onStartBilling={() => setActiveTab('counter')}
               />
             )}
           </main>

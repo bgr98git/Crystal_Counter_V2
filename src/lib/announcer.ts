@@ -11,11 +11,18 @@ export type AnnounceEventKey =
   | 'payment_received'
   | 'chitthi_downloaded'
   | 'not_understood'
-  | 'test_sample';
+  | 'test_sample'
+  | 'query_all_pending'
+  | 'query_all_settled'
+  | 'query_customer_pending'
+  | 'query_customer_settled'
+  | 'query_customer_not_found'
+  | 'query_customer_no_records';
 
 export interface AnnounceParams {
   amount?: number;
   name?: string;
+  count?: number;
 }
 
 export interface AnnouncerToastPayload {
@@ -490,6 +497,38 @@ function buildAnnouncementText(
       if (locale === 'hi') return 'क्रिस्टल काउंटर तैयार है। पाँच सौ रुपये मिले।';
       if (locale === 'gu') return 'ક્રિસ્ટલ કાઉન્ટર તૈયાર છે. પાંચ સો રૂપિયા મળ્યા.';
       return 'Crystal Counter soundbox ready. Five hundred rupees received.';
+
+    case 'query_all_pending': {
+      const cnt = Math.max(0, Math.floor(params?.count ?? 0));
+      if (locale === 'hi') return `${cnt} ग्राहकों का कुल ${amtText} उधार बाकी है।`;
+      if (locale === 'gu') return `${cnt} ગ્રાહકોનું કુલ ${amtText} ઉધાર બાકી છે.`;
+      return `Total pending Udhar is ${amtText} from ${cnt} ${cnt === 1 ? 'customer' : 'customers'}.`;
+    }
+
+    case 'query_all_settled':
+      if (locale === 'hi') return 'कोई उधार बाकी नहीं। सभी खाते साफ हैं।';
+      if (locale === 'gu') return 'કોઈ ઉધાર બાકી નથી. બધા ખાતા ક્લિયર છે.';
+      return 'No pending Udhar. All accounts are settled.';
+
+    case 'query_customer_pending':
+      if (locale === 'hi') return `${name} का ${amtText} बाकी है।`;
+      if (locale === 'gu') return `${name}નું ${amtText} બાકી છે.`;
+      return `${name} has ${amtText} pending.`;
+
+    case 'query_customer_settled':
+      if (locale === 'hi') return `${name} ने पूरा उधार चुका दिया है।`;
+      if (locale === 'gu') return `${name} એ ઉધાર ચૂકવી દીધું છે.`;
+      return `${name} has cleared the Udhar.`;
+
+    case 'query_customer_not_found':
+      if (locale === 'hi') return 'ग्राहक नहीं मिला।';
+      if (locale === 'gu') return 'ગ્રાહક મળ્યો નથી.';
+      return 'Customer not available.';
+
+    case 'query_customer_no_records':
+      if (locale === 'hi') return 'इस ग्राहक का कोई उधार रिकॉर्ड नहीं है।';
+      if (locale === 'gu') return 'આ ગ્રાહકનો કોઈ ઉધાર રેકોર્ડ નથી.';
+      return 'No Udhar records for this customer.';
   }
 }
 

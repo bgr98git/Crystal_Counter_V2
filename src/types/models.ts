@@ -171,6 +171,14 @@ export interface VoicePaymentResult {
   language: LanguageCode;
 }
 
+export interface VoiceQueryResult {
+  intent: 'query';
+  query_type: 'all_udhar' | 'customer_udhar';
+  customer_name: string | null;
+  transcript: string;
+  language: LanguageCode;
+}
+
 export interface VoiceErrorResult {
   intent: 'error';
   error: 'unclear';
@@ -180,4 +188,8 @@ export interface VoiceErrorResult {
   message_gu: string;
 }
 
-export type VoiceParseResult = VoiceSaleResult | VoicePaymentResult | VoiceErrorResult;
+export type VoiceParseResult =
+  | VoiceSaleResult
+  | VoicePaymentResult
+  | VoiceQueryResult
+  | VoiceErrorResult;

@@ -26,6 +26,7 @@ import type {
   VoiceErrorResult,
   VoiceParseResult,
   VoicePaymentResult,
+  VoiceQueryResult,
   VoiceSaleItem,
 } from '../types/models';
 import {
@@ -44,15 +45,18 @@ import {
 } from '../lib/gst';
 import { playCounterChime, UI_COPY } from '../lib/i18n';
 import { BillReadyModal } from './BillReadyModal';
+import { UdharSummaryPanel } from './UdharSummaryPanel';
 
 interface UnmatchedItem extends VoiceSaleItem {
   tempId: string;
 }
 
 interface BillingDeskProps {
+  uid: string;
   store: StoreProfile;
   products: Product[];
   customers: Customer[];
+  bills: Bill[];
   todaysSales: number;
   totalUdhar: number;
   locale: UiLocale;
@@ -102,9 +106,11 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 export function BillingDesk({
+  uid,
   store,
   products,
   customers,
+  bills,
   todaysSales,
   totalUdhar,
   locale,
@@ -159,6 +165,7 @@ export function BillingDesk({
   const [paymentNoBalanceCustomer, setPaymentNoBalanceCustomer] = useState<Customer | null>(null);
   const [savingPayment, setSavingPayment] = useState(false);
   const [paymentSavedMessage, setPaymentSavedMessage] = useState<string | null>(null);
+  const [activeQueryResult, setActiveQueryResult] = useState<VoiceQueryResult | null>(null);
 
   // Quick product search
   const [productSearch, setProductSearch] = useState('');
@@ -343,6 +350,11 @@ export function BillingDesk({
 
     setLastTranscript(data.transcript);
     setLastLanguage(data.language);
+
+    if (data.intent === 'query') {
+      setActiveQueryResult(data);
+      return;
+    }
 
     if (data.intent === 'payment') {
       const cust = matchCustomerByName(data.customer_name, customers);
@@ -1481,6 +1493,31 @@ export function BillingDesk({
           onNewBill={() => {
             setReadyBill(null);
             resetBillDesk();
+          }}
+        />
+      )}
+
+      {/* Read-only Udhar Query Summary Panel */}
+      {activeQueryResult && (
+        <UdharSummaryPanel
+          uid={uid}
+          store={store}
+          customers={customers}
+          bills={bills}
+          queryResult={activeQueryResult}
+          locale={locale}
+          onClose={() => setActiveQueryResult(null)}
+          onStartPayment={(customer) => {
+            setActiveQueryResult(null);
+            openPaymentConfirmation(customer, {
+              intent: 'payment',
+              customer_name: customer.name,
+              amount: roundMoney(customer.udharBalance),
+              settle_full: true,
+              payment_method: null,
+              transcript: activeQueryResult.transcript,
+              language: activeQueryResult.language,
+            });
           }}
         />
       )}

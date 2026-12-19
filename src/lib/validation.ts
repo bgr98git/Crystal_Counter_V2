@@ -166,8 +166,55 @@ function stripHonorificsFromToken(token: string): string {
   return token;
 }
 
+const INDIC_TO_LATIN: Record<string, string> = {
+  // Gujarati independent vowels
+  'અ': 'a', 'આ': 'aa', 'ઇ': 'i', 'ઈ': 'i', 'ઉ': 'u', 'ઊ': 'u', 'એ': 'e', 'ઐ': 'ai', 'ઓ': 'o', 'ઔ': 'au',
+  // Gujarati matras
+  'ા': 'a', 'િ': 'i', 'ી': 'i', 'ુ': 'u', 'ૂ': 'u', 'ે': 'e', 'ૈ': 'ai', 'ો': 'o', 'ૌ': 'au', '્': '', 'ં': 'n', 'ઃ': 'h', 'ઁ': 'n',
+  // Gujarati consonants
+  'ક': 'k', 'ખ': 'kh', 'ગ': 'g', 'ઘ': 'gh', 'ઙ': 'ng',
+  'ચ': 'ch', 'છ': 'chh', 'જ': 'j', 'ઝ': 'jh', 'ઞ': 'n',
+  'ટ': 't', 'ઠ': 'th', 'ડ': 'd', 'ઢ': 'dh', 'ણ': 'n',
+  'ત': 't', 'થ': 'th', 'દ': 'd', 'ધ': 'dh', 'ન': 'n',
+  'પ': 'p', 'ફ': 'f', 'બ': 'b', 'ભ': 'bh', 'મ': 'm',
+  'ય': 'y', 'ર': 'r', 'લ': 'l', 'ળ': 'l', 'વ': 'v',
+  'શ': 'sh', 'ષ': 'sh', 'સ': 's', 'હ': 'h',
+  // Devanagari independent vowels
+  'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'i', 'उ': 'u', 'ऊ': 'u', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o', 'औ': 'au',
+  // Devanagari matras
+  'ा': 'a', 'ि': 'i', 'ी': 'i', 'ु': 'u', 'ू': 'u', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au', '्': '', 'ं': 'n', 'ः': 'h', 'ँ': 'n',
+  // Devanagari consonants
+  'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'ng',
+  'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'n',
+  'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n',
+  'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
+  'प': 'p', 'फ': 'f', 'ब': 'b', 'भ': 'bh', 'म': 'm',
+  'य': 'y', 'र': 'r', 'ल': 'l', 'ळ': 'l', 'व': 'v',
+  'श': 'sh', 'ष': 'sh', 'स': 's', 'ह': 'h',
+};
+
+const HAS_INDIC_SCRIPT = /[\u0900-\u097F\u0A80-\u0AFF]/;
+
+function transliterateForMatch(raw: string): string {
+  const lowered = normalizeText(raw);
+  if (!HAS_INDIC_SCRIPT.test(lowered)) return lowered;
+  let out = '';
+  for (const ch of lowered) {
+    if (ch in INDIC_TO_LATIN) {
+      out += INDIC_TO_LATIN[ch];
+    } else {
+      out += ch;
+    }
+  }
+  return out
+    .replace(/bahen/g, 'ben')
+    .replace(/behn/g, 'ben')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function getCoreNameTokens(raw: string): string[] {
-  return normalizeText(raw)
+  return transliterateForMatch(raw)
     .replace(/[.,]/g, ' ')
     .split(/\s+/)
     .map(stripHonorificsFromToken)
@@ -202,8 +249,8 @@ function stringSimilarity(a: string, b: string): number {
 }
 
 function scoreCustomerMatch(spokenName: string, customerName: string): number {
-  const qCompact = normalizeText(spokenName).replace(/[\s.,]+/g, '');
-  const cCompact = normalizeText(customerName).replace(/[\s.,]+/g, '');
+  const qCompact = transliterateForMatch(spokenName).replace(/[\s.,]+/g, '');
+  const cCompact = transliterateForMatch(customerName).replace(/[\s.,]+/g, '');
   if (!qCompact || !cCompact) return 0;
 
   if (qCompact === cCompact) return 1;
@@ -294,4 +341,49 @@ export function matchCustomerByName(spokenName: string, customers: Customer[]): 
   }
 
   return bestScore >= 0.72 ? bestCustomer : null;
+}
+
+/**
+ * Returns all strong fuzzy matches for read-only Udhar queries so ambiguous spoken
+ * names (e.g. "Neha" matching "Neha Patel" and "Neha Shah") can be presented as choices.
+ */
+export function findMatchingCustomers(
+  spokenName: string,
+  customers: Customer[],
+): { matches: Customer[]; ambiguous: boolean; closest: Customer[] } {
+  if (!spokenName.trim() || customers.length === 0) {
+    return { matches: [], ambiguous: false, closest: [] };
+  }
+
+  const scored = customers
+    .map((customer) => ({
+      customer,
+      score: scoreCustomerMatch(spokenName, customer.name),
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  const strong = scored.filter((entry) => entry.score >= 0.72);
+  if (strong.length === 0) {
+    return {
+      matches: [],
+      ambiguous: false,
+      closest: scored.slice(0, 4).map((entry) => entry.customer),
+    };
+  }
+
+  const topScore = strong[0].score;
+  const nearTop = strong.filter((entry) => topScore - entry.score <= 0.08);
+  if (nearTop.length >= 2) {
+    return {
+      matches: nearTop.slice(0, 5).map((entry) => entry.customer),
+      ambiguous: true,
+      closest: [],
+    };
+  }
+
+  return {
+    matches: [strong[0].customer],
+    ambiguous: false,
+    closest: [],
+  };
 }
