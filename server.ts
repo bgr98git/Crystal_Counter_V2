@@ -1,0 +1,378 @@
+import 'dotenv/config';
+import express, { type Request, type Response } from 'express';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
+import { createServer as createViteServer } from 'vite';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+
+const ai = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+const VOICE_BILLING_SYSTEM_INSTRUCTION = `You are the voice billing assistant for "Crystal Counter", a billing app used by small Indian shopkeepers.
+
+INPUT
+You receive either an audio recording or text of a shopkeeper speaking in Hindi, Gujarati, English, or a mix (Hinglish / Gujlish). The shopkeeper is describing a sale to a customer, or a payment received from a customer.
+
+YOUR JOB
+Understand the speech and return ONLY a valid JSON object matching the response schema. No explanation, no markdown, no code fences.
+
+INTENTS
+1. Sale: intent = "sale"
+   Include customer_name (string or null), items array (each with lowercase English name, numeric qty, unit: "kg" | "g" | "l" | "ml" | "packet" | "piece" | "dozen" | null, and optional price ONLY if clearly spoken), payment_method ("cash" | "upi" | "udhar" | null), transcript (in original language), language ("hi" | "gu" | "en" | "mixed").
+2. Payment received (Udhar settlement): intent = "payment"
+   Include customer_name, numeric amount, payment_method ("cash" | "upi"), transcript, language ("hi" | "gu" | "en" | "mixed").
+3. Unclear / silent / noisy / no items or amount: intent = "error"
+   Include error = "unclear", message_en = "Sorry, I did not understand. Please speak again.", message_hi = "माफ़ कीजिए, मैं समझ नहीं पाया। कृपया फिर से बोलिए।", message_gu = "માફ કરશો, મને સમજાયું નહીં. કૃપા કરીને ફરી બોલો."
+
+RULES
+1. Normalize product names to simple English lowercase. Examples: khand / sakkar / ખાંડ / चीनी = sugar; tel / તેલ / तेल = oil; chawal / chokha / ચોખા / चावल = rice; atta / lot / લોટ / आटा = atta; chai patti / cha / ચા / चाय = tea; namak / mithu / મીઠું / नमक = salt; Maggie / maggi / મેગી / मैगी = maggi; dal / દાળ / दाल = dal.
+2. Convert spoken numbers in any language to digits (e.g. "dedh" = 1.5, "dhai" = 2.5, "adhu" / "aadha" = 0.5, "paav" = 0.25 with unit kg, "bey" / "be" / "do" = 2, "tran" / "teen" = 3, "ek" = 1, "so" / "sau" = 100, "pachas" = 50, "baso" = 200).
+3. Do NOT guess or invent prices. Prices come from the database, not from you. Only include a "price" field on an item if the shopkeeper clearly stated a price for that item.
+4. Detect payment words: "udhar", "baki", "khata ma", "ઉધાર", "उधार" = udhar. "cash", "rokda", "રોકડા", "नकद" = cash. "UPI", "PhonePe", "GPay", "Paytm", "online" = upi. If nothing is said for a sale, use null. For payment intent, if payment mode is unmentioned default to "cash".
+5. Detect a customer name from patterns like "RameshBhai", "Sunita ben", "Suresh ji". Keep the name as spoken, with the title. If no name is given, use null. Do not invent one.
+6. Phrases like "lai gya", "le gaya", "laya", "લીધી", "લઈ ગયા", "ले गए", "ली", "liya" mean the customer took the items (a sale). Phrases like "jama karya", "paisa aapya", "पैसे दिए", "जमा", "jama" mean a payment received.
+7. Never ask follow-up questions. Always return the JSON object only.
+8. If only part of the speech is clear, extract the clear items and leave out the unclear ones. Return an error only when nothing usable is found.`;
+
+const VOICE_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    intent: {
+      type: 'string',
+      enum: ['sale', 'payment', 'error'],
+    },
+    customer_name: {
+      type: ['string', 'null'],
+    },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          qty: { type: 'number' },
+          unit: {
+            type: ['string', 'null'],
+            enum: ['kg', 'g', 'l', 'ml', 'packet', 'piece', 'dozen', null],
+          },
+          price: { type: ['number', 'null'] },
+        },
+        required: ['name', 'qty', 'unit'],
+      },
+    },
+    amount: {
+      type: ['number', 'null'],
+    },
+    payment_method: {
+      type: ['string', 'null'],
+      enum: ['cash', 'upi', 'udhar', null],
+    },
+    transcript: {
+      type: 'string',
+    },
+    language: {
+      type: 'string',
+      enum: ['hi', 'gu', 'en', 'mixed'],
+    },
+    error: {
+      type: ['string', 'null'],
+    },
+    message_en: { type: ['string', 'null'] },
+    message_hi: { type: ['string', 'null'] },
+    message_gu: { type: ['string', 'null'] },
+  },
+  required: ['intent'],
+};
+
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/aac',
+  'audio/flac',
+]);
+
+function cleanMimeType(raw?: string): string {
+  const base = (raw || 'audio/webm').split(';')[0].trim().toLowerCase();
+  if (ALLOWED_AUDIO_MIMES.has(base)) return base;
+  if (base === 'audio/m4a' || base === 'audio/x-m4a') return 'audio/mp4';
+  return 'audio/webm';
+}
+
+function buildErrorPayload() {
+  return {
+    intent: 'error' as const,
+    error: 'unclear',
+    message_en: 'Sorry, I did not understand. Please speak again.',
+    message_hi: 'माफ़ कीजिए, मैं समझ नहीं पाया। कृपया फिर से बोलिए।',
+    message_gu: 'માફ કરશો, મને સમજાયું નહીં. કૃપા કરીને ફરી બોલો.',
+  };
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  const stripped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    const parsed = JSON.parse(stripped);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+    return null;
+  } catch {
+    const start = stripped.indexOf('{');
+    const end = stripped.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        const parsed = JSON.parse(stripped.slice(start, end + 1));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '15mb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
+    });
+  });
+
+  app.post('/api/voice/parse', async (req: Request, res: Response) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+        res.status(500).json({
+          error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
+        });
+        return;
+      }
+
+      const body = req.body as {
+        text?: string;
+        audioBase64?: string;
+        mimeType?: string;
+        catalogNames?: string[];
+      };
+
+      const hasAudio = typeof body.audioBase64 === 'string' && body.audioBase64.trim().length > 0;
+      const hasText = typeof body.text === 'string' && body.text.trim().length > 0;
+
+      if (!hasAudio && !hasText) {
+        res.status(400).json({ error: 'Provide either an audio recording or a spoken command text.' });
+        return;
+      }
+
+      const safeCatalog = Array.isArray(body.catalogNames)
+        ? body.catalogNames
+            .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+            .slice(0, 60)
+            .map((n) => n.slice(0, 60))
+        : [];
+
+      const catalogHint =
+        safeCatalog.length > 0
+          ? `\n\nShop catalog product names (for spelling normalization ONLY — NEVER guess prices): ${safeCatalog.join(', ')}`
+          : '';
+
+      const inputContent = hasAudio
+        ? [
+            {
+              type: 'audio' as const,
+              mime_type: cleanMimeType(body.mimeType),
+              data: body.audioBase64!.trim(),
+            },
+            {
+              type: 'text' as const,
+              text: `Listen carefully to this shopkeeper speaking in Hindi, Gujarati, English, or a mix. Extract the structured billing JSON strictly following the rules.${catalogHint}`,
+            },
+          ]
+        : [
+            {
+              type: 'text' as const,
+              text: `Shopkeeper command: "${body.text!.trim().slice(0, 600)}"\nExtract the structured billing JSON strictly following the rules.${catalogHint}`,
+            },
+          ];
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: inputContent,
+        system_instruction: VOICE_BILLING_SYSTEM_INSTRUCTION,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: VOICE_RESPONSE_SCHEMA,
+        },
+        store: false,
+      });
+
+      const rawText = interaction.output_text ?? '';
+      const parsed = extractJsonObject(rawText);
+
+      if (!parsed || !['sale', 'payment', 'error'].includes(String(parsed.intent))) {
+        res.json(buildErrorPayload());
+        return;
+      }
+
+      if (parsed.intent === 'error') {
+        res.json(buildErrorPayload());
+        return;
+      }
+
+      const language = ['hi', 'gu', 'en', 'mixed'].includes(String(parsed.language))
+        ? String(parsed.language)
+        : 'mixed';
+
+      const transcript =
+        typeof parsed.transcript === 'string' && parsed.transcript.trim().length > 0
+          ? parsed.transcript.trim().slice(0, 600)
+          : hasText
+            ? body.text!.trim().slice(0, 600)
+            : '';
+
+      if (parsed.intent === 'payment') {
+        const amount = Number(parsed.amount);
+        const customerName =
+          typeof parsed.customer_name === 'string' && parsed.customer_name.trim().length > 0
+            ? parsed.customer_name.trim().slice(0, 80)
+            : '';
+
+        if (!customerName || !Number.isFinite(amount) || amount <= 0) {
+          res.json(buildErrorPayload());
+          return;
+        }
+
+        const method = parsed.payment_method === 'upi' ? 'upi' : 'cash';
+        res.json({
+          intent: 'payment',
+          customer_name: customerName,
+          amount,
+          payment_method: method,
+          transcript,
+          language,
+        });
+        return;
+      }
+
+      // Sale intent
+      const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+      const validUnits = new Set(['kg', 'g', 'l', 'ml', 'packet', 'piece', 'dozen']);
+      const cleanItems = rawItems
+        .map((it) => {
+          if (!it || typeof it !== 'object') return null;
+          const obj = it as Record<string, unknown>;
+          const name = typeof obj.name === 'string' ? obj.name.trim().toLowerCase().slice(0, 80) : '';
+          const qty = Number(obj.qty);
+          if (!name || !Number.isFinite(qty) || qty <= 0) return null;
+          const unitRaw = typeof obj.unit === 'string' ? obj.unit.trim().toLowerCase() : null;
+          const unit = unitRaw && validUnits.has(unitRaw) ? unitRaw : null;
+          const itemResult: { name: string; qty: number; unit: string | null; price?: number } = {
+            name,
+            qty,
+            unit,
+          };
+          if (obj.price !== null && obj.price !== undefined) {
+            const p = Number(obj.price);
+            if (Number.isFinite(p) && p > 0) {
+              itemResult.price = p;
+            }
+          }
+          return itemResult;
+        })
+        .filter((x): x is { name: string; qty: number; unit: string | null; price?: number } => x !== null)
+        .slice(0, 30);
+
+      if (cleanItems.length === 0) {
+        res.json(buildErrorPayload());
+        return;
+      }
+
+      const customerName =
+        typeof parsed.customer_name === 'string' && parsed.customer_name.trim().length > 0
+          ? parsed.customer_name.trim().slice(0, 80)
+          : null;
+
+      const paymentMethod = ['cash', 'upi', 'udhar'].includes(String(parsed.payment_method))
+        ? (String(parsed.payment_method) as 'cash' | 'upi' | 'udhar')
+        : null;
+
+      res.json({
+        intent: 'sale',
+        customer_name: customerName,
+        items: cleanItems,
+        payment_method: paymentMethod,
+        transcript,
+        language,
+      });
+    } catch (error) {
+      console.error('Gemini voice parse error:', error);
+      const message = error instanceof Error ? error.message : 'Failed to process voice command with Gemini API.';
+      if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED') || message.includes('403')) {
+        res.status(403).json({
+          error: 'Gemini API key error. Please verify GEMINI_API_KEY in Settings > Secrets.',
+        });
+        return;
+      }
+      if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
+        res.status(429).json({
+          error: 'Gemini API quota limit reached. Please retry shortly or check your billing-enabled API key.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: `Voice processing failed: ${message}`,
+      });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    if (fs.existsSync(distPath)) {
+      app.use(express.static(distPath));
+      app.get('/{*splat}', (_req: Request, res: Response) => {
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+    }
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Crystal Counter server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Crystal Counter server:', err);
+  process.exit(1);
+});

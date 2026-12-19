@@ -1,0 +1,273 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-hand: "Caveat", cursive;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-walnut-deep: #1b0f08;
+  --color-walnut: #2b180d;
+  --color-walnut-light: #442715;
+  --color-maroon: #6e1c24;
+  --color-maroon-dark: #4f1218;
+  --color-maroon-soft: #8a2832;
+  --color-gold: #c9973e;
+  --color-gold-bright: #e6ba62;
+  --color-gold-pale: #f6e7c5;
+  --color-paper: #fbf6ec;
+  --color-paper-warm: #f2e8d4;
+  --color-paper-line: #ddd0b7;
+  --color-ink: #241710;
+  --color-ink-muted: #665142;
+  --color-cash: #166534;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background-color: var(--color-walnut-deep);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/* Full-screen dark walnut wooden counter with warm brass overhead lamp & vignette */
+.wood-scene {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: #1c1008;
+}
+
+.wood-scene-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.09);
+  filter: sepia(0.28) brightness(0.66) contrast(1.08);
+}
+
+.wood-lamp-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 62% 52% at 50% 10%, rgba(235, 184, 92, 0.28) 0%, rgba(168, 108, 38, 0.1) 42%, transparent 72%),
+    radial-gradient(ellipse 90% 80% at 50% 50%, transparent 45%, rgba(14, 7, 3, 0.72) 100%),
+    linear-gradient(180deg, rgba(22, 11, 5, 0.56) 0%, rgba(26, 14, 7, 0.18) 38%, rgba(16, 8, 4, 0.68) 100%);
+}
+
+/* Subtle shop atmosphere along the outer left & right margins only */
+.shop-shelf-left,
+.shop-shelf-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 145px;
+  opacity: 0.42;
+}
+
+.shop-shelf-left {
+  left: 0;
+  background:
+    linear-gradient(90deg, rgba(16, 8, 4, 0.92) 0%, rgba(26, 14, 7, 0.55) 68%, transparent 100%);
+}
+
+.shop-shelf-right {
+  right: 0;
+  background:
+    linear-gradient(270deg, rgba(16, 8, 4, 0.92) 0%, rgba(26, 14, 7, 0.55) 68%, transparent 100%);
+}
+
+/* Premium Paper Slip & Clipboard surfaces */
+.clipboard-frame {
+  background: linear-gradient(145deg, #4b2d18 0%, #311c0e 65%, #231309 100%);
+  box-shadow:
+    0 26px 56px -18px rgba(8, 3, 1, 0.78),
+    0 8px 18px -6px rgba(8, 3, 1, 0.55),
+    inset 0 1px 0 rgba(230, 186, 98, 0.22);
+  border: 1px solid rgba(201, 151, 62, 0.24);
+}
+
+.clipboard-clip {
+  background: linear-gradient(180deg, #ecd194 0%, #c9973e 45%, #8d6321 100%);
+  box-shadow:
+    0 6px 14px -4px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 248, 224, 0.7),
+    inset 0 -2px 3px rgba(68, 42, 12, 0.5);
+}
+
+.paper-slip {
+  background-color: #fbf6ec;
+  background-image: linear-gradient(
+    to bottom,
+    transparent calc(100% - 1px),
+    rgba(181, 158, 126, 0.28) calc(100% - 1px)
+  );
+  background-size: 100% 40px;
+  box-shadow:
+    0 14px 32px -14px rgba(14, 7, 3, 0.58),
+    0 2px 5px rgba(14, 7, 3, 0.24);
+  border: 1px solid #e4d7bf;
+}
+
+.paper-card {
+  background-color: #fbf6ec;
+  box-shadow:
+    0 16px 36px -16px rgba(12, 6, 2, 0.62),
+    0 2px 6px rgba(12, 6, 2, 0.26);
+  border: 1px solid rgba(201, 151, 62, 0.26);
+}
+
+/* Red Leather Bahi Khata Ledger Cover & Binding */
+.bahi-khata-cover {
+  background: linear-gradient(145deg, #741e27 0%, #551319 52%, #3d0c11 100%);
+  box-shadow:
+    0 22px 48px -18px rgba(8, 3, 1, 0.72),
+    inset 0 1px 0 rgba(230, 186, 98, 0.28);
+  border: 1px solid rgba(201, 151, 62, 0.34);
+}
+
+.bahi-khata-thread {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(230, 186, 98, 0.65) 0px,
+    rgba(230, 186, 98, 0.65) 10px,
+    transparent 10px,
+    transparent 20px
+  );
+}
+
+.gold-rule {
+  border-color: rgba(201, 151, 62, 0.35);
+}
+
+.paper-rule {
+  border-color: #ddd0b7;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.font-hand {
+  font-family: var(--font-hand);
+}
+
+.headline-balance {
+  text-wrap: balance;
+}
+
+/* Glowing Microphone Button */
+@keyframes micGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(230, 186, 98, 0.45),
+      0 10px 24px -8px rgba(110, 28, 36, 0.65);
+  }
+  50% {
+    box-shadow:
+      0 0 0 10px rgba(230, 186, 98, 0),
+      0 12px 30px -6px rgba(201, 151, 62, 0.48);
+  }
+}
+
+@keyframes micRecGlow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 0 rgba(220, 38, 38, 0.62),
+      0 10px 26px -6px rgba(185, 28, 28, 0.72);
+  }
+  50% {
+    box-shadow:
+      0 0 0 14px rgba(220, 38, 38, 0),
+      0 14px 32px -4px rgba(220, 38, 38, 0.52);
+  }
+}
+
+.mic-btn-idle {
+  animation: micGlow 2.8s ease-in-out infinite;
+}
+
+.mic-btn-recording {
+  animation: micRecGlow 1.15s ease-in-out infinite;
+}
+
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-enter {
+  animation: pageEnter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Print-friendly Invoice & Thermal 80mm rules */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print,
+  .wood-scene,
+  header,
+  main {
+    display: none !important;
+  }
+
+  .print-only-portal {
+    display: block !important;
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .print-thermal {
+    width: 78mm !important;
+    margin: 0 auto !important;
+    font-size: 11px !important;
+  }
+
+  .print-a4 {
+    width: 100% !important;
+    max-width: 190mm !important;
+    margin: 0 auto !important;
+  }
+}

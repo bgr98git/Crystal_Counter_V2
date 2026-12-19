@@ -1,0 +1,10 @@
+{
+  "name": "Remix Crystal Counter",
+  "description": "AI voice billing and digital Udhar management system for local Indian shopkeepers supporting Gujarati, Hindi, and English.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,512 @@
+{
+  "entities": {
+    "Store": {
+      "title": "Store",
+      "description": "A shopkeeper's store profile isolated by owner Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the shopkeeper who owns this store."
+        },
+        "storeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the shop."
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Shopkeeper's full name."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Optional shop contact phone number."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional shop street address or city."
+        },
+        "upiId": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Optional UPI ID shown on receipts."
+        },
+        "gstin": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Optional store GSTIN number."
+        },
+        "gstInclusive": {
+          "type": "boolean",
+          "description": "Whether product prices include GST by default."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["INR"],
+          "description": "Currency code for billing."
+        },
+        "defaultLanguage": {
+          "type": "string",
+          "enum": ["gu", "hi", "en", "mixed"],
+          "description": "Preferred shop language for voice billing prompts."
+        },
+        "billSequence": {
+          "type": "number",
+          "description": "Sequential bill counter for receipt numbering."
+        },
+        "seeded": {
+          "type": "boolean",
+          "description": "Whether sample kirana products and customers have been seeded."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "storeName",
+        "ownerName",
+        "phone",
+        "address",
+        "upiId",
+        "currency",
+        "defaultLanguage",
+        "billSequence",
+        "seeded",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "A priced product in the shopkeeper's Firestore inventory.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "normalizedName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "aliases": {
+          "type": "array",
+          "description": "Up to 10 Hindi/Gujarati/English voice aliases."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "price": {
+          "type": "number",
+          "description": "Unit selling price in INR."
+        },
+        "stock": {
+          "type": "number",
+          "description": "Available quantity in stock."
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "gstRate": {
+          "type": "number",
+          "description": "Optional GST percentage rate (0-100)."
+        },
+        "hsnCode": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Optional HSN code for GST invoice."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "normalizedName",
+        "aliases",
+        "unit",
+        "price",
+        "stock",
+        "category",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer account and running digital Udhar balance for a store.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "normalizedName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "gstin": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "totalPurchases": {
+          "type": "number"
+        },
+        "totalPaid": {
+          "type": "number"
+        },
+        "udharBalance": {
+          "type": "number"
+        },
+        "lastActivityAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "normalizedName",
+        "phone",
+        "totalPurchases",
+        "totalPaid",
+        "udharBalance",
+        "lastActivityAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Immutable confirmed customer bill generated from voice or counter entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "billNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "customerGstin": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 30 line items."
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "gstInclusive": {
+          "type": "boolean"
+        },
+        "isInterState": {
+          "type": "boolean"
+        },
+        "taxableTotal": {
+          "type": "number"
+        },
+        "cgstTotal": {
+          "type": "number"
+        },
+        "sgstTotal": {
+          "type": "number"
+        },
+        "igstTotal": {
+          "type": "number"
+        },
+        "totalTax": {
+          "type": "number"
+        },
+        "roundOff": {
+          "type": "number"
+        },
+        "gstSummary": {
+          "type": "array",
+          "description": "Bounded list of GST summaries grouped by rate."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["cash", "upi", "udhar"]
+        },
+        "paidAmount": {
+          "type": "number"
+        },
+        "udharAdded": {
+          "type": "number"
+        },
+        "previousUdhar": {
+          "type": "number"
+        },
+        "updatedUdhar": {
+          "type": "number"
+        },
+        "transcript": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "language": {
+          "type": "string",
+          "enum": ["hi", "gu", "en", "mixed"]
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "billNumber",
+        "customerId",
+        "customerName",
+        "items",
+        "subtotal",
+        "total",
+        "paymentMethod",
+        "paidAmount",
+        "udharAdded",
+        "previousUdhar",
+        "updatedUdhar",
+        "transcript",
+        "language",
+        "dateKey",
+        "createdAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Immutable Udhar settlement or customer payment record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "amount": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["cash", "upi"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "previousUdhar": {
+          "type": "number"
+        },
+        "updatedUdhar": {
+          "type": "number"
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerId",
+        "customerName",
+        "amount",
+        "paymentMethod",
+        "note",
+        "previousUdhar",
+        "updatedUdhar",
+        "dateKey",
+        "createdAt"
+      ]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable chronological customer ledger entry (bill debit or payment credit).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "enum": ["bill", "payment"]
+        },
+        "refId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "debit": {
+          "type": "number"
+        },
+        "credit": {
+          "type": "number"
+        },
+        "balanceAfter": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["cash", "upi", "udhar"]
+        },
+        "dateKey": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "customerId",
+        "customerName",
+        "type",
+        "refId",
+        "description",
+        "debit",
+        "credit",
+        "balanceAfter",
+        "paymentMethod",
+        "dateKey",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Shopkeeper store profile keyed by owner UID."
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Per-store product inventory and official prices."
+    },
+    "/stores/{storeId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Per-store customers and Udhar balances."
+    },
+    "/stores/{storeId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "Immutable confirmed bills for a store."
+    },
+    "/stores/{storeId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Immutable Udhar settlement payments for a store."
+    },
+    "/stores/{storeId}/ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "Immutable chronological customer ledger entries."
+    }
+  }
+}
