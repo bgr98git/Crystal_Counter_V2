@@ -4,6 +4,7 @@ import type { Bill, StoreProfile } from '../types/models';
 import { getTodayDateKey, roundMoney } from '../lib/validation';
 import { calculateBillGst, formatINRFull } from '../lib/gst';
 import { downloadBillReceiptPDF } from '../lib/pdfReceipt';
+import { announce } from '../lib/announcer';
 
 interface TodaysSummaryViewProps {
   store: StoreProfile;
@@ -210,7 +211,14 @@ export function TodaysSummaryView({ store, bills }: TodaysSummaryViewProps) {
                     <td className="py-2.5 pl-3 text-right">
                       <button
                         type="button"
-                        onClick={() => downloadBillReceiptPDF(bill, store)}
+                        onClick={() => {
+                          try {
+                            downloadBillReceiptPDF(bill, store);
+                            announce('bill_downloaded');
+                          } catch {
+                            // do not announce on failure
+                          }
+                        }}
                         className="inline-flex items-center gap-1 text-xs font-semibold text-[#6e1c24] hover:underline"
                       >
                         <FileDown className="w-3.5 h-3.5" />

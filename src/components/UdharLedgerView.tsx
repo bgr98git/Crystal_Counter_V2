@@ -22,6 +22,7 @@ import {
   getPendingUdharBillsForCustomer,
 } from '../lib/udharShare';
 import { listCustomerLedger } from '../lib/firestoreService';
+import { announce } from '../lib/announcer';
 
 interface UdharLedgerViewProps {
   uid: string;
@@ -182,6 +183,7 @@ export function UdharLedgerView({
         paymentMethod: payMode,
         note: payNote.trim(),
       });
+      announce('payment_received', { name: selectedCustomer.name, amount });
       setFeedback(`Recorded ${formatINRFull(amount)} (${payMode.toUpperCase()}) payment.`);
       setPayAmount('');
       setPayNote('');
@@ -526,7 +528,14 @@ export function UdharLedgerView({
                                       {matchedBill && (
                                         <button
                                           type="button"
-                                          onClick={() => downloadUdharChitthiPDF(matchedBill, store)}
+                                          onClick={() => {
+                                            try {
+                                              downloadUdharChitthiPDF(matchedBill, store);
+                                              announce('chitthi_downloaded');
+                                            } catch {
+                                              // do not announce on failure
+                                            }
+                                          }}
                                           className="text-[11px] font-semibold underline text-[#6e1c24] hover:text-[#2b180d]"
                                         >
                                           Download chitthi again

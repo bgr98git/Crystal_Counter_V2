@@ -16,6 +16,64 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
+// Audio TTS requires v1beta
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+function isWavBuffer(buf: Buffer): boolean {
+  return (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WAVE'
+  );
+}
+
+function wrapPcm16ToWav(pcm: Buffer, sampleRate = 24000, channels = 1, bitDepth = 16): Buffer {
+  const byteRate = (sampleRate * channels * bitDepth) / 8;
+  const blockAlign = (channels * bitDepth) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcm.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16); // PCM chunk size
+  header.writeUInt16LE(1, 20); // PCM format
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitDepth, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([header, pcm]);
+}
+
+function normalizeTtsLanguage(raw: unknown): { code: 'en' | 'hi' | 'gu'; langTag: string; style: string } {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : 'en';
+  if (val === 'gu' || val.startsWith('gu-') || val.startsWith('gu_')) {
+    return {
+      code: 'gu',
+      langTag: 'gu-IN',
+      style: 'Calm, clear, warm voice with natural Indian Gujarati pronunciation',
+    };
+  }
+  if (val === 'hi' || val.startsWith('hi-') || val.startsWith('hi_')) {
+    return {
+      code: 'hi',
+      langTag: 'hi-IN',
+      style: 'Calm, clear, warm voice with natural Indian Hindi pronunciation',
+    };
+  }
+  return {
+    code: 'en',
+    langTag: 'en-IN',
+    style: 'Calm, clear, warm voice with natural Indian English pronunciation',
+  };
+}
+
 const VOICE_BILLING_SYSTEM_INSTRUCTION = `You are the voice billing assistant for "Crystal Counter", a billing app used by small Indian shopkeepers.
 
 INPUT
@@ -378,6 +436,96 @@ async function startServer() {
       }
       res.status(502).json({
         error: `Voice processing failed: ${message}`,
+      });
+    }
+  });
+
+  app.post('/api/tts', async (req: Request, res: Response) => {
+    try {
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+        res.status(500).json({
+          error: 'GEMINI_API_KEY is not configured on the server. Please add it in Settings > Secrets.',
+        });
+        return;
+      }
+
+      const body = req.body as { text?: unknown; language?: unknown };
+      const rawText = typeof body?.text === 'string' ? body.text.trim() : '';
+      if (!rawText) {
+        res.status(400).json({ error: 'Text is required for speech synthesis.' });
+        return;
+      }
+      if (rawText.length > 200) {
+        res.status(400).json({ error: 'Text must be 200 characters or fewer.' });
+        return;
+      }
+
+      const langConfig = normalizeTtsLanguage(body?.language);
+
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [
+          {
+            type: 'text',
+            text: rawText,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: langConfig.style,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: langConfig.langTag,
+              voice: 'Kore',
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        res.status(502).json({ error: 'Gemini TTS returned no audio data.' });
+        return;
+      }
+
+      const rawBuffer = Buffer.from(audio.data, 'base64');
+      // Gemini 3.8 TTS unary output is already a complete WAV (24kHz, 16-bit, mono);
+      // wrap only if raw PCM bytes are ever returned without a RIFF/WAVE header.
+      const wavBuffer = isWavBuffer(rawBuffer) ? rawBuffer : wrapPcm16ToWav(rawBuffer, 24000, 1, 16);
+
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(wavBuffer);
+    } catch (error) {
+      console.error('Gemini TTS error:', error);
+      const message = error instanceof Error ? error.message : 'Failed to generate speech audio.';
+      if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED') || message.includes('403')) {
+        res.status(403).json({
+          error: 'Gemini API key error. Please verify GEMINI_API_KEY in Settings > Secrets.',
+        });
+        return;
+      }
+      if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
+        res.status(429).json({
+          error: 'Gemini API quota limit reached. Please retry shortly.',
+        });
+        return;
+      }
+      if (message.includes('NOT_FOUND') || message.includes('404')) {
+        res.status(404).json({
+          error: 'TTS model not found. Please check the configured Gemini TTS model.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error: `Speech synthesis failed: ${message}`,
       });
     }
   });

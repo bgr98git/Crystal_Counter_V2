@@ -34,6 +34,7 @@ import {
   matchProductByName,
   roundMoney,
 } from '../lib/validation';
+import { announce } from '../lib/announcer';
 import {
   amountToIndianWords,
   calculateBillGst,
@@ -334,7 +335,7 @@ export function BillingDesk({
     setBillError(null);
 
     if (data.intent === 'error') {
-      playCounterChime(soundEnabled, 'error');
+      announce('not_understood');
       setLastTranscript(data.transcript ?? '');
       setUnclearResult(data);
       return;
@@ -550,7 +551,11 @@ export function BillingDesk({
         language: lastLanguage,
         promiseDate: paymentMethod === 'udhar' ? promiseDate : '',
       });
-      playCounterChime(soundEnabled, 'success');
+      if (created.paymentMethod === 'udhar') {
+        announce('udhar_saved', { name: created.customerName, amount: created.total });
+      } else {
+        announce('bill_saved', { amount: created.total });
+      }
       setReadyBill(created);
       setBillItems([]);
       setPromiseDate('');
@@ -599,7 +604,7 @@ export function BillingDesk({
         paymentMethod: paymentModeInput,
         note: lastTranscript || 'Voice payment entry',
       });
-      playCounterChime(soundEnabled, 'success');
+      announce('payment_received', { name: customer.name, amount });
       setPaymentSavedMessage(
         `Recorded ${formatINRFull(amount)} ${paymentModeInput.toUpperCase()} payment from ${customer.name}.`,
       );

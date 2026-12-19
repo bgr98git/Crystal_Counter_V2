@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Store, X } from 'lucide-react';
+import { Play, Store, Volume2, VolumeX, X } from 'lucide-react';
 import type { LanguageCode, StoreProfile } from '../types/models';
+import { announce } from '../lib/announcer';
 
 interface StoreSettingsModalProps {
   store: StoreProfile;
+  soundEnabled?: boolean;
+  onToggleSound?: () => void;
   onClose: () => void;
   onSave: (updates: {
     storeName: string;
@@ -17,7 +20,13 @@ interface StoreSettingsModalProps {
   }) => Promise<void>;
 }
 
-export function StoreSettingsModal({ store, onClose, onSave }: StoreSettingsModalProps) {
+export function StoreSettingsModal({
+  store,
+  soundEnabled = true,
+  onToggleSound,
+  onClose,
+  onSave,
+}: StoreSettingsModalProps) {
   const [storeName, setStoreName] = useState(store.storeName);
   const [ownerName, setOwnerName] = useState(store.ownerName);
   const [phone, setPhone] = useState(store.phone);
@@ -168,6 +177,42 @@ export function StoreSettingsModal({ store, onClose, onSave }: StoreSettingsModa
               </select>
             </label>
           </div>
+
+          {onToggleSound && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-white border paper-rule">
+              <div className="flex items-center gap-2 text-xs text-[#241710]">
+                {soundEnabled ? (
+                  <Volume2 className="w-4 h-4 text-[#166534]" />
+                ) : (
+                  <VolumeX className="w-4 h-4 text-[#8c7b6d]" />
+                )}
+                <span className="font-semibold">Soundbox Voice</span>
+                <span className="text-[#665142]">{soundEnabled ? 'On' : 'Off'}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onToggleSound}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                    soundEnabled
+                      ? 'bg-[#166534] text-white hover:bg-[#14532d]'
+                      : 'bg-[#f2e8d4] text-[#665142] border paper-rule hover:text-[#241710]'
+                  }`}
+                >
+                  {soundEnabled ? 'Turn Off' : 'Turn On'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!soundEnabled}
+                  onClick={() => announce('test_sample')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2b180d] text-[#e6ba62] text-xs font-semibold hover:bg-[#442715] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  Test sound
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end gap-2.5 pt-2">
             <button

@@ -7,7 +7,7 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { BookOpen, LogOut, Settings, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, LogOut, Play, Settings, Volume2, VolumeX } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import {
   addCustomer,
@@ -48,6 +48,14 @@ import {
   normalizeUsername,
   usernameToInternalEmail,
 } from './lib/authHelpers';
+import {
+  announce,
+  prewarmAnnouncements,
+  readStoredSoundEnabled,
+  setAnnouncerConfig,
+  writeStoredSoundEnabled,
+} from './lib/announcer';
+import { AnnouncerToast } from './components/AnnouncerToast';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ShopBackground } from './components/ShopBackground';
 import { StoreSetupView } from './components/AuthGate';
@@ -84,10 +92,27 @@ function CrystalCounterApp() {
   const [ledgerFocusCustomerId, setLedgerFocusCustomerId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Header controls: live clock, UI locale, sound toggle
+  // Header controls: live clock, UI locale, sound toggle (persisted in localStorage)
   const [now, setNow] = useState(() => new Date());
   const [locale, setLocale] = useState<UiLocale>('en');
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readStoredSoundEnabled());
+
+  useEffect(() => {
+    setAnnouncerConfig({ locale, soundEnabled });
+  }, [locale, soundEnabled]);
+
+  useEffect(() => {
+    if (!user || !store || !soundEnabled) return;
+    void prewarmAnnouncements(locale);
+  }, [user, store, locale, soundEnabled]);
+
+  const handleToggleSound = useCallback(() => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      writeStoredSoundEnabled(next);
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 1000);
@@ -515,7 +540,7 @@ function CrystalCounterApp() {
 
                 <button
                   type="button"
-                  onClick={() => setSoundEnabled((v) => !v)}
+                  onClick={handleToggleSound}
                   className="p-2 rounded-lg bg-[#2b180d] border border-[#c9973e]/30 text-[#e6ba62] hover:bg-[#442715] transition-colors"
                   title={soundEnabled ? 'Mute sound' : 'Enable sound'}
                   aria-label="Toggle sound"
@@ -525,6 +550,18 @@ function CrystalCounterApp() {
                   ) : (
                     <VolumeX className="w-4 h-4 text-[#a8937c]" />
                   )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!soundEnabled}
+                  onClick={() => announce('test_sample')}
+                  className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg bg-[#2b180d] border border-[#c9973e]/30 text-[11px] font-semibold text-[#e6ba62] hover:bg-[#442715] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                  title={soundEnabled ? 'Test soundbox voice' : 'Turn sound on to test'}
+                  aria-label="Test sound"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  <span className="hidden sm:inline">Test sound</span>
                 </button>
 
                 <button
@@ -610,12 +647,16 @@ function CrystalCounterApp() {
           {settingsOpen && (
             <StoreSettingsModal
               store={store}
+              soundEnabled={soundEnabled}
+              onToggleSound={handleToggleSound}
               onClose={() => setSettingsOpen(false)}
               onSave={handleUpdateStoreSettings}
             />
           )}
         </div>
       )}
+
+      <AnnouncerToast />
     </div>
   );
 }

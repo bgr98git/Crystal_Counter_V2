@@ -9,6 +9,7 @@ import {
   formatINRFull,
 } from '../lib/gst';
 import { downloadBillReceiptPDF, downloadUdharChitthiPDF } from '../lib/pdfReceipt';
+import { announce } from '../lib/announcer';
 import { formatDateShort } from '../lib/validation';
 import {
   buildChitthiWhatsAppText,
@@ -41,7 +42,30 @@ export function BillReadyModal({ bill, store, onClose, onNewBill }: BillReadyMod
   const promptWaUrl = buildWhatsAppUrl(waPhoneInput, waText);
 
   const handlePrint = () => {
-    window.print();
+    try {
+      window.print();
+      announce('bill_printed');
+    } catch {
+      // do not announce on failure
+    }
+  };
+
+  const handleDownloadChitthi = () => {
+    try {
+      downloadUdharChitthiPDF(bill, store);
+      announce('chitthi_downloaded');
+    } catch {
+      // do not announce on failure
+    }
+  };
+
+  const handleDownloadBillPdf = () => {
+    try {
+      downloadBillReceiptPDF(bill, store);
+      announce('bill_downloaded');
+    } catch {
+      // do not announce on failure
+    }
   };
 
   return (
@@ -439,7 +463,7 @@ export function BillReadyModal({ bill, store, onClose, onNewBill }: BillReadyMod
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => downloadUdharChitthiPDF(bill, store)}
+                  onClick={handleDownloadChitthi}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6e1c24] text-[#f6e7c5] text-xs font-semibold hover:bg-[#4f1218] transition-colors"
                 >
                   <FileDown className="w-4 h-4 text-[#e6ba62]" />
@@ -503,7 +527,7 @@ export function BillReadyModal({ bill, store, onClose, onNewBill }: BillReadyMod
                 </button>
                 <button
                   type="button"
-                  onClick={() => downloadBillReceiptPDF(bill, store)}
+                  onClick={handleDownloadBillPdf}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#6e1c24] text-[#f6e7c5] text-sm font-semibold hover:bg-[#4f1218] transition-colors"
                 >
                   <FileDown className="w-4 h-4 text-[#e6ba62]" />
