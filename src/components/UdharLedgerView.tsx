@@ -1,20 +1,34 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { BookOpen, FileDown, Plus, Search, Trash2, X } from 'lucide-react';
+import { BookOpen, FileDown, MessageCircle, Plus, Search, Trash2, X } from 'lucide-react';
 import type {
+  Bill,
   Customer,
   LedgerEntry,
   SettlementMethod,
   StoreProfile,
+  UiLocale,
 } from '../types/models';
 import { formatDateShort } from '../lib/validation';
 import { formatINRFull } from '../lib/gst';
-import { downloadCustomerStatementPDF } from '../lib/pdfReceipt';
+import {
+  downloadCustomerStatementPDF,
+  downloadReminderLetterPDF,
+  downloadUdharChitthiPDF,
+} from '../lib/pdfReceipt';
+import {
+  buildReminderMessage,
+  buildWhatsAppUrl,
+  getChitthiDisplayNo,
+  getPendingUdharBillsForCustomer,
+} from '../lib/udharShare';
 import { listCustomerLedger } from '../lib/firestoreService';
 
 interface UdharLedgerViewProps {
   uid: string;
   store: StoreProfile;
   customers: Customer[];
+  bills: Bill[];
+  locale: UiLocale;
   initialCustomerId: string | null;
   onAddCustomer: (input: { name: string; phone: string; gstin?: string }) => Promise<Customer>;
   onDeleteCustomer: (customerId: string) => Promise<void>;
@@ -30,6 +44,8 @@ export function UdharLedgerView({
   uid,
   store,
   customers,
+  bills,
+  locale,
   initialCustomerId,
   onAddCustomer,
   onDeleteCustomer,
@@ -54,6 +70,27 @@ export function UdharLedgerView({
   const [savingPay, setSavingPay] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Reminder Letter modal state
+  const [reminderCustomer, setReminderCustomer] = useState<Customer | null>(null);
+  const [reminderLang, setReminderLang] = useState<UiLocale>(locale);
+  const [reminderPhoneInput, setReminderPhoneInput] = useState('');
+  const [showReminderPhonePrompt, setShowReminderPhonePrompt] = useState(false);
+  const [reminderPhoneError, setReminderPhoneError] = useState<string | null>(null);
+
+  const openReminderModal = (customer: Customer) => {
+    setReminderCustomer(customer);
+    setReminderLang(locale);
+    setReminderPhoneInput(customer.phone || '');
+    setShowReminderPhonePrompt(false);
+    setReminderPhoneError(null);
+  };
+
+  const billById = useMemo(() => {
+    const map = new Map<string, Bill>();
+    for (const b of bills) map.set(b.id, b);
+    return map;
+  }, [bills]);
 
   useEffect(() => {
     if (initialCustomerId) setSelectedId(initialCustomerId);
@@ -341,7 +378,17 @@ export function UdharLedgerView({
                     {formatINRFull(selectedCustomer.totalPaid)}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {selectedCustomer.udharBalance > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => openReminderModal(selectedCustomer)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#6e1c24] text-[#f6e7c5] text-xs font-semibold hover:bg-[#4f1218] whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-4 h-4 text-[#e6ba62]" />
+                      Reminder Letter
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -453,28 +500,56 @@ export function UdharLedgerView({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#e6d9c2]">
-                          {ledgerEntries.map((entry) => (
-                            <tr key={entry.id} className="hover:bg-[#f6e7c5]/30">
-                              <td className="py-2.5 pl-2 pr-3 text-xs text-[#665142] whitespace-nowrap">
-                                {formatDateShort(entry.dateKey)}
-                              </td>
-                              <td className="py-2.5 px-2 text-xs text-[#241710]">
-                                {entry.description}
-                              </td>
-                              <td className="py-2.5 px-2 text-[11px] text-[#665142] uppercase">
-                                {entry.paymentMethod}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono tabular text-xs text-[#6e1c24]">
-                                {entry.debit > 0 ? formatINRFull(entry.debit) : '—'}
-                              </td>
-                              <td className="py-2.5 px-2 text-right font-mono tabular text-xs text-[#166534]">
-                                {entry.credit > 0 ? formatINRFull(entry.credit) : '—'}
-                              </td>
-                              <td className="py-2.5 pr-2 pl-2 text-right font-mono tabular text-xs font-bold">
-                                {formatINRFull(entry.balanceAfter)}
-                              </td>
-                            </tr>
-                          ))}
+                          {ledgerEntries.map((entry) => {
+                            const matchedBill =
+                              entry.type === 'bill' && entry.paymentMethod === 'udhar'
+                                ? billById.get(entry.refId)
+                                : undefined;
+                            const chitthiLabel =
+                              entry.chitthiNo ||
+                              (matchedBill ? getChitthiDisplayNo(matchedBill) : '');
+
+                            return (
+                              <tr key={entry.id} className="hover:bg-[#f6e7c5]/30">
+                                <td className="py-2.5 pl-2 pr-3 text-xs text-[#665142] whitespace-nowrap">
+                                  {formatDateShort(entry.dateKey)}
+                                </td>
+                                <td className="py-2.5 px-2 text-xs text-[#241710]">
+                                  <div>{entry.description}</div>
+                                  {entry.type === 'bill' && entry.paymentMethod === 'udhar' && (
+                                    <div className="flex flex-wrap items-center gap-2 mt-1">
+                                      {chitthiLabel && (
+                                        <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#f6e7c5] text-[#6e1c24] border border-[#c9973e]/40">
+                                          {chitthiLabel}
+                                        </span>
+                                      )}
+                                      {matchedBill && (
+                                        <button
+                                          type="button"
+                                          onClick={() => downloadUdharChitthiPDF(matchedBill, store)}
+                                          className="text-[11px] font-semibold underline text-[#6e1c24] hover:text-[#2b180d]"
+                                        >
+                                          Download chitthi again
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="py-2.5 px-2 text-[11px] text-[#665142] uppercase">
+                                  {entry.paymentMethod}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular text-xs text-[#6e1c24]">
+                                  {entry.debit > 0 ? formatINRFull(entry.debit) : '—'}
+                                </td>
+                                <td className="py-2.5 px-2 text-right font-mono tabular text-xs text-[#166534]">
+                                  {entry.credit > 0 ? formatINRFull(entry.credit) : '—'}
+                                </td>
+                                <td className="py-2.5 pr-2 pl-2 text-right font-mono tabular text-xs font-bold">
+                                  {formatINRFull(entry.balanceAfter)}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </table>
                     </div>
@@ -485,6 +560,167 @@ export function UdharLedgerView({
           )}
         </section>
       </div>
+
+      {/* Reminder Letter Modal */}
+      {reminderCustomer && (() => {
+        const pendingBills = getPendingUdharBillsForCustomer(reminderCustomer, bills);
+        const reminderText = buildReminderMessage(
+          reminderCustomer,
+          store,
+          pendingBills,
+          reminderLang,
+        );
+        const directWaUrl = reminderCustomer.phone
+          ? buildWhatsAppUrl(reminderCustomer.phone, reminderText)
+          : null;
+        const promptWaUrl = buildWhatsAppUrl(reminderPhoneInput, reminderText);
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm no-print">
+            <div className="paper-card w-full max-w-lg max-h-[90vh] rounded-2xl overflow-hidden flex flex-col text-[#241710] page-enter">
+              <div className="px-5 py-4 bg-[#2b180d] text-[#f6e7c5] flex items-center justify-between border-b-2 border-[#c9973e]">
+                <div>
+                  <h3 className="font-display text-lg font-bold text-[#e6ba62]">
+                    Udhar Reminder Letter
+                  </h3>
+                  <p className="text-xs text-[#d8c5a2]">
+                    {reminderCustomer.name} · Pending: {formatINRFull(reminderCustomer.udharBalance)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReminderCustomer(null)}
+                  className="text-[#d8c5a2] hover:text-white"
+                  aria-label="Close"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 overflow-y-auto bg-[#f4ecdc]">
+                {/* Language selector */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[#665142]">Language</span>
+                  <div className="inline-flex rounded-lg bg-white p-1 border paper-rule gap-1">
+                    {(
+                      [
+                        { id: 'en', label: 'EN' },
+                        { id: 'hi', label: 'HI' },
+                        { id: 'gu', label: 'GU' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setReminderLang(opt.id)}
+                        className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                          reminderLang === opt.id
+                            ? 'bg-[#6e1c24] text-[#f6e7c5]'
+                            : 'text-[#665142] hover:text-[#241710]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Preview text */}
+                <div className="p-4 rounded-xl bg-white border paper-rule text-sm whitespace-pre-wrap leading-relaxed">
+                  {reminderText}
+                </div>
+
+                {/* Inline phone prompt if missing */}
+                {showReminderPhonePrompt && (
+                  <div className="p-3.5 rounded-xl bg-white border border-[#c9973e] space-y-2 text-sm">
+                    <p className="text-xs font-semibold text-[#2b180d]">
+                      Enter customer phone number for WhatsApp:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="tel"
+                        value={reminderPhoneInput}
+                        onChange={(e) => {
+                          setReminderPhoneInput(e.target.value);
+                          setReminderPhoneError(null);
+                        }}
+                        placeholder="10-digit mobile number"
+                        className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border paper-rule text-xs font-mono"
+                      />
+                      {promptWaUrl ? (
+                        <a
+                          href={promptWaUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setShowReminderPhonePrompt(false)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#166534] text-white text-xs font-semibold"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          Open WhatsApp
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReminderPhoneError('Enter a valid 10-digit mobile number.')
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#166534] text-white text-xs font-semibold opacity-70"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          Open WhatsApp
+                        </button>
+                      )}
+                    </div>
+                    {reminderPhoneError && (
+                      <p className="text-xs text-[#991b1b]">{reminderPhoneError}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="px-5 py-4 bg-[#fbf6ec] border-t paper-rule flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReminderCustomer(null)}
+                  className="px-3.5 py-2 rounded-lg bg-white border paper-rule text-xs font-medium text-[#665142]"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadReminderLetterPDF(reminderCustomer, store, pendingBills, reminderLang)
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#6e1c24] text-[#f6e7c5] text-xs font-semibold hover:bg-[#4f1218]"
+                >
+                  <FileDown className="w-4 h-4 text-[#e6ba62]" />
+                  Download Reminder PDF
+                </button>
+                {directWaUrl ? (
+                  <a
+                    href={directWaUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532d]"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    Share on WhatsApp
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowReminderPhonePrompt(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532d]"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    Share on WhatsApp
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

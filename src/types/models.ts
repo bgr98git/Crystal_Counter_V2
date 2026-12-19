@@ -10,6 +10,7 @@ export interface StoreProfile {
   ownerId: string;
   storeName: string;
   ownerName: string;
+  username?: string;
   phone: string;
   address: string;
   upiId: string;
@@ -18,6 +19,7 @@ export interface StoreProfile {
   currency: 'INR';
   defaultLanguage: LanguageCode;
   billSequence: number;
+  chitthiSequence?: number;
   seeded: boolean;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -107,6 +109,8 @@ export interface Bill {
   transcript: string;
   language: LanguageCode;
   dateKey: string;
+  chitthiNo?: string;
+  promiseDate?: string;
   createdAt?: Timestamp;
 }
 
@@ -137,6 +141,7 @@ export interface LedgerEntry {
   balanceAfter: number;
   paymentMethod: PaymentMethod;
   dateKey: string;
+  chitthiNo?: string;
   createdAt?: Timestamp;
 }
 
@@ -159,8 +164,9 @@ export interface VoiceSaleResult {
 export interface VoicePaymentResult {
   intent: 'payment';
   customer_name: string;
-  amount: number;
-  payment_method: SettlementMethod;
+  amount: number | null;
+  settle_full: boolean;
+  payment_method: SettlementMethod | null;
   transcript: string;
   language: LanguageCode;
 }
@@ -168,6 +174,7 @@ export interface VoicePaymentResult {
 export interface VoiceErrorResult {
   intent: 'error';
   error: 'unclear';
+  transcript?: string;
   message_en: string;
   message_hi: string;
   message_gu: string;

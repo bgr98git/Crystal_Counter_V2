@@ -355,3 +355,418 @@ export function downloadCustomerStatementPDF(
 
   doc.save(`Statement_${customer.name.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`);
 }
+
+/**
+ * Renders multilingual (Gujarati/Hindi/English) text to a crisp high-DPI PNG data URL
+ * so jsPDF can embed Indic scripts cleanly without bundling large font files.
+ */
+function renderUnicodeTextToPng(
+  text: string,
+  options: {
+    fontSizePx: number;
+    color: string;
+    fontWeight?: string;
+    maxWidthPx: number;
+    lineHeightPx?: number;
+    align?: 'left' | 'center' | 'right';
+  },
+): { dataUrl: string; widthMm: number; heightMm: number } {
+  const scale = 3;
+  const lineHeight = options.lineHeightPx ?? Math.round(options.fontSizePx * 1.45);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { dataUrl: '', widthMm: 0, heightMm: 0 };
+  }
+
+  const font = `${options.fontWeight ?? '600'} ${options.fontSizePx}px "Noto Sans Gujarati", "Noto Sans Devanagari", "Plus Jakarta Sans", system-ui, sans-serif`;
+  ctx.font = font;
+
+  const paragraphs = text.split('\n');
+  const lines: string[] = [];
+  for (const para of paragraphs) {
+    if (!para.trim()) {
+      lines.push('');
+      continue;
+    }
+    const words = para.split(' ');
+    let current = '';
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (ctx.measureText(candidate).width > options.maxWidthPx && current) {
+        lines.push(current);
+        current = word;
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) lines.push(current);
+  }
+
+  const heightPx = Math.max(lineHeight, lines.length * lineHeight + 6);
+  canvas.width = Math.ceil(options.maxWidthPx * scale);
+  canvas.height = Math.ceil(heightPx * scale);
+
+  ctx.scale(scale, scale);
+  ctx.font = font;
+  ctx.fillStyle = options.color;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = options.align ?? 'left';
+
+  const drawX =
+    options.align === 'center'
+      ? options.maxWidthPx / 2
+      : options.align === 'right'
+        ? options.maxWidthPx
+        : 0;
+
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, drawX, idx * lineHeight + 2);
+  });
+
+  // 96 CSS px = 25.4 mm
+  const pxToMm = 25.4 / 96;
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    widthMm: options.maxWidthPx * pxToMm,
+    heightMm: heightPx * pxToMm,
+  };
+}
+
+/**
+ * Generates an A5 Udhar Chitthi PDF using the saved bill values (no balance recalculation).
+ */
+export function downloadUdharChitthiPDF(bill: Bill, store: StoreProfile) {
+  const doc = new jsPDF({ unit: 'mm', format: 'a5', orientation: 'portrait' });
+  const pageWidth = doc.internal.pageSize.getWidth(); // 148mm
+  const pageHeight = doc.internal.pageSize.getHeight(); // 210mm
+  const margin = 10;
+  const contentW = pageWidth - margin * 2;
+  const chitthiNo = bill.chitthiNo || bill.billNumber;
+  const createdDate = bill.createdAt?.toDate ? bill.createdAt.toDate() : new Date();
+
+  const drawPageBackground = () => {
+    // Warm cream Bahi Khata paper tint
+    doc.setFillColor(251, 246, 236);
+    doc.rect(0, 0, pageWidth, pageHeight, 'F');
+
+    // Subtle ruled notebook lines
+    doc.setDrawColor(232, 221, 200);
+    doc.setLineWidth(0.18);
+    for (let ly = 42; ly < pageHeight - 16; ly += 8) {
+      doc.line(margin, ly, pageWidth - margin, ly);
+    }
+
+    // Gold double border accent
+    doc.setDrawColor(201, 151, 62);
+    doc.setLineWidth(0.5);
+    doc.rect(4, 4, pageWidth - 8, pageHeight - 8);
+  };
+
+  drawPageBackground();
+
+  // Dark walnut header band
+  doc.setFillColor(43, 24, 13);
+  doc.rect(4, 4, pageWidth - 8, 30, 'F');
+  doc.setFillColor(201, 151, 62);
+  doc.rect(4, 34, pageWidth - 8, 1.3, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(230, 186, 98);
+  doc.text(store.storeName, pageWidth / 2, 13, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(246, 231, 197);
+  const storeContact = [store.phone ? `Ph: ${store.phone}` : '', store.address || '']
+    .filter(Boolean)
+    .join('  |  ');
+  if (storeContact) {
+    doc.text(storeContact.slice(0, 74), pageWidth / 2, 19, { align: 'center' });
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(12);
+  doc.setTextColor(255, 248, 224);
+  doc.text('UDHAR CHITTHI', pageWidth / 2, 25.5, { align: 'center' });
+
+  // Gujarati + Hindi subtitle rendered via canvas for crisp Indic script
+  const subImg = renderUnicodeTextToPng('ઉધાર ચિઠ્ઠી  /  उधार चिट्ठी', {
+    fontSizePx: 14,
+    color: '#e6ba62',
+    fontWeight: '600',
+    maxWidthPx: Math.round((contentW * 96) / 25.4),
+    align: 'center',
+  });
+  if (subImg.dataUrl) {
+    doc.addImage(subImg.dataUrl, 'PNG', margin, 26.8, contentW, subImg.heightMm * 0.92);
+  }
+
+  // Meta row: Chitthi No, Date/Time, Customer
+  let y = 42;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.8);
+  doc.setTextColor(110, 28, 36);
+  doc.text(`Chitthi No: ${chitthiNo}`, margin, y);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(70, 56, 46);
+  doc.text(formatIndianDateTime(createdDate), pageWidth - margin, y, { align: 'right' });
+
+  y += 6;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(36, 23, 16);
+  doc.text(`Customer: ${bill.customerName}`, margin, y);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(102, 81, 66);
+  if (bill.customerPhone) {
+    doc.text(`Ph: ${bill.customerPhone}`, pageWidth - margin, y, { align: 'right' });
+  }
+
+  y += 6.5;
+
+  // Items table header
+  doc.setFillColor(246, 231, 197);
+  doc.setDrawColor(201, 151, 62);
+  doc.rect(margin, y - 4, contentW, 7.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(43, 24, 13);
+  doc.text('#', margin + 2, y + 0.8);
+  doc.text('Item', margin + 8, y + 0.8);
+  doc.text('Qty', margin + 74, y + 0.8, { align: 'right' });
+  doc.text('Rate', margin + 100, y + 0.8, { align: 'right' });
+  doc.text('Amount', pageWidth - margin - 2, y + 0.8, { align: 'right' });
+
+  y += 8;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(36, 23, 16);
+
+  bill.items.forEach((item, idx) => {
+    if (y > pageHeight - 66) {
+      doc.addPage();
+      drawPageBackground();
+      y = 20;
+    }
+    doc.text(String(idx + 1), margin + 2, y);
+    doc.text(item.name.slice(0, 30), margin + 8, y);
+    doc.text(`${item.qty} ${item.unit}`, margin + 74, y, { align: 'right' });
+    doc.text(rs(item.price), margin + 100, y, { align: 'right' });
+    doc.text(rs(item.amount), pageWidth - margin - 2, y, { align: 'right' });
+    y += 6.2;
+  });
+
+  y += 4;
+  // Summary box using saved bill fields only
+  const boxX = margin + 46;
+  const boxW = pageWidth - margin - boxX;
+
+  doc.setDrawColor(201, 151, 62);
+  doc.setFillColor(255, 252, 244);
+  doc.rect(boxX, y - 3, boxW, 25.5, 'FD');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.3);
+  doc.setTextColor(70, 56, 46);
+  doc.text('This Purchase Total:', boxX + 3, y + 2);
+  doc.text(rs(bill.total), pageWidth - margin - 3, y + 2, { align: 'right' });
+
+  doc.text('Previous Udhar Balance:', boxX + 3, y + 7.5);
+  doc.text(rs(bill.previousUdhar), pageWidth - margin - 3, y + 7.5, { align: 'right' });
+
+  // Highlighted TOTAL UDHAR DUE
+  doc.setFillColor(110, 28, 36);
+  doc.rect(boxX + 1.5, y + 11.5, boxW - 3, 9.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(246, 231, 197);
+  doc.text('TOTAL UDHAR DUE', boxX + 3.5, y + 17.5);
+  doc.setTextColor(230, 186, 98);
+  doc.text(rs(bill.updatedUdhar), pageWidth - margin - 3.5, y + 17.5, { align: 'right' });
+
+  if (bill.promiseDate) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(110, 28, 36);
+    doc.text(`Promise to pay by: ${formatDateShort(bill.promiseDate)}`, margin, y + 17.5);
+  }
+
+  // Signature lines
+  const sigY = Math.max(y + 42, pageHeight - 30);
+  doc.setDrawColor(102, 81, 66);
+  doc.setLineWidth(0.35);
+  doc.line(margin + 2, sigY, margin + 50, sigY);
+  doc.line(pageWidth - margin - 50, sigY, pageWidth - margin - 2, sigY);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  doc.setTextColor(102, 81, 66);
+  doc.text('Customer Signature', margin + 26, sigY + 4.5, { align: 'center' });
+  doc.text('Shopkeeper Signature', pageWidth - margin - 26, sigY + 4.5, { align: 'center' });
+
+  // Footer
+  doc.setDrawColor(201, 151, 62);
+  doc.setLineWidth(0.3);
+  doc.line(margin, pageHeight - 17, pageWidth - margin, pageHeight - 17);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(8);
+  doc.setTextColor(110, 28, 36);
+  doc.text('Please clear your dues soon. Thank you!', pageWidth / 2, pageHeight - 12, {
+    align: 'center',
+  });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(102, 81, 66);
+  doc.text('Powered by Crystal Counter', pageWidth / 2, pageHeight - 7.5, { align: 'center' });
+
+  doc.save(`${chitthiNo}_${bill.customerName.replace(/[^a-zA-Z0-9]/g, '_')}_UdharChitthi.pdf`);
+}
+
+/**
+ * Generates a one-page multilingual (EN / HI / GU) Udhar Reminder Letter PDF.
+ */
+export function downloadReminderLetterPDF(
+  customer: Customer,
+  store: StoreProfile,
+  pendingBills: Bill[],
+  lang: 'en' | 'hi' | 'gu',
+) {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 16;
+  const contentW = pageWidth - margin * 2;
+
+  // Header band
+  doc.setFillColor(43, 24, 13);
+  doc.rect(0, 0, pageWidth, 34, 'F');
+  doc.setFillColor(201, 151, 62);
+  doc.rect(0, 34, pageWidth, 1.4, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  doc.setTextColor(230, 186, 98);
+  doc.text(store.storeName, margin, 16);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(246, 231, 197);
+  const storeInfo = [store.phone ? `Ph: ${store.phone}` : '', store.address || '']
+    .filter(Boolean)
+    .join('  |  ');
+  if (storeInfo) doc.text(storeInfo, margin, 24);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(246, 231, 197);
+  doc.text('UDHAR REMINDER LETTER', pageWidth - margin, 16, { align: 'right' });
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text(formatIndianDateTime(new Date()), pageWidth - margin, 23, { align: 'right' });
+
+  let y = 48;
+  const formattedAmt = new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: customer.udharBalance % 1 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(customer.udharBalance);
+
+  const greetingText =
+    lang === 'hi'
+      ? `प्रिय ${customer.name},\n${store.storeName} पर आपका बकाया ₹${formattedAmt} है। कृपया इसे जल्द चुका दें।`
+      : lang === 'gu'
+        ? `પ્રિય ${customer.name},\n${store.storeName} ખાતે તમારી બાકી રકમ ₹${formattedAmt} છે. કૃપા કરીને તે જલ્દી ચૂકવી દો.`
+        : `Dear ${customer.name},\nYour pending balance at ${store.storeName} is ₹${formattedAmt}. Please clear it soon.`;
+
+  const bodyImg = renderUnicodeTextToPng(greetingText, {
+    fontSizePx: 16,
+    color: '#241710',
+    fontWeight: '600',
+    maxWidthPx: Math.round((contentW * 96) / 25.4),
+    lineHeightPx: 26,
+    align: 'left',
+  });
+  if (bodyImg.dataUrl) {
+    doc.addImage(bodyImg.dataUrl, 'PNG', margin, y, contentW, bodyImg.heightMm);
+    y += bodyImg.heightMm + 8;
+  } else {
+    y += 18;
+  }
+
+  // Highlighted pending balance card
+  doc.setFillColor(246, 231, 197);
+  doc.setDrawColor(201, 151, 62);
+  doc.rect(margin, y, contentW, 18, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(110, 28, 36);
+  doc.text('TOTAL PENDING BALANCE', margin + 6, y + 11);
+  doc.setFontSize(15);
+  doc.setTextColor(43, 24, 13);
+  doc.text(rs(customer.udharBalance), pageWidth - margin - 6, y + 11.5, { align: 'right' });
+
+  y += 28;
+
+  // Pending Udhar Chitthis table
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(43, 24, 13);
+  doc.text('Pending Udhar Chitthis', margin, y);
+  y += 6;
+
+  doc.setFillColor(246, 231, 197);
+  doc.rect(margin, y - 4, contentW, 8, 'F');
+  doc.setFontSize(8.8);
+  doc.text('Chitthi No', margin + 3, y + 1);
+  doc.text('Date', margin + 48, y + 1);
+  doc.text('Promise Date', margin + 96, y + 1);
+  doc.text('Amount', pageWidth - margin - 3, y + 1, { align: 'right' });
+  y += 8.5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.8);
+  doc.setTextColor(36, 23, 16);
+
+  if (pendingBills.length === 0) {
+    doc.text('No itemized Udhar chitthis found for this balance.', margin + 3, y);
+    y += 8;
+  } else {
+    for (const bill of pendingBills.slice(0, 24)) {
+      if (y > pageHeight - 40) break;
+      doc.text(bill.chitthiNo || bill.billNumber, margin + 3, y);
+      doc.text(formatDateShort(bill.dateKey), margin + 48, y);
+      doc.text(bill.promiseDate ? formatDateShort(bill.promiseDate) : '—', margin + 96, y);
+      doc.text(rs(bill.total), pageWidth - margin - 3, y, { align: 'right' });
+      y += 6.5;
+      doc.setDrawColor(232, 223, 206);
+      doc.setLineWidth(0.2);
+      doc.line(margin, y - 2.5, pageWidth - margin, y - 2.5);
+    }
+  }
+
+  // Footer
+  doc.setDrawColor(221, 208, 183);
+  doc.setLineWidth(0.3);
+  doc.line(margin, pageHeight - 24, pageWidth - margin, pageHeight - 24);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(9);
+  doc.setTextColor(110, 28, 36);
+  doc.text(
+    store.upiId ? `UPI Payment ID: ${store.upiId}` : 'Please clear your dues soon. Thank you!',
+    pageWidth / 2,
+    pageHeight - 17,
+    { align: 'center' },
+  );
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(102, 81, 66);
+  doc.text('Powered by Crystal Counter', pageWidth / 2, pageHeight - 11, { align: 'center' });
+
+  doc.save(`Reminder_${customer.name.replace(/[^a-zA-Z0-9]/g, '_')}_${lang.toUpperCase()}.pdf`);
+}
+

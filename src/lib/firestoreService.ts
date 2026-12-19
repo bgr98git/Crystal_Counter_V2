@@ -64,6 +64,7 @@ export async function createStoreProfile(
   input: {
     storeName: string;
     ownerName: string;
+    username?: string;
     phone: string;
     address: string;
     upiId: string;
@@ -73,10 +74,12 @@ export async function createStoreProfile(
   },
 ): Promise<StoreProfile> {
   const path = `stores/${uid}`;
+  const cleanUsername = input.username ? sanitizeString(input.username.toLowerCase(), 20) : '';
   const payload = {
     ownerId: uid,
     storeName: sanitizeString(input.storeName, LIMITS.STORE_NAME_MAX),
     ownerName: sanitizeString(input.ownerName, LIMITS.OWNER_NAME_MAX),
+    ...(cleanUsername ? { username: cleanUsername } : {}),
     phone: sanitizeString(input.phone, LIMITS.PHONE_MAX),
     address: sanitizeString(input.address, LIMITS.ADDRESS_MAX),
     upiId: sanitizeString(input.upiId, LIMITS.UPI_MAX),
@@ -85,6 +88,7 @@ export async function createStoreProfile(
     currency: 'INR' as const,
     defaultLanguage: input.defaultLanguage,
     billSequence: 0,
+    chitthiSequence: 0,
     seeded: false,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -448,7 +452,13 @@ export async function saveBillAtomic(params: {
   isInterState: boolean;
   transcript: string;
   language: LanguageCode;
-}): Promise<{ bill: Bill; updatedCustomer: Customer; nextSequence: number }> {
+  promiseDate?: string;
+}): Promise<{
+  bill: Bill;
+  updatedCustomer: Customer;
+  nextSequence: number;
+  nextChitthiSequence?: number;
+}> {
   const {
     uid,
     currentSequence,
@@ -461,6 +471,7 @@ export async function saveBillAtomic(params: {
     paymentMethod,
     transcript,
     language,
+    promiseDate = '',
   } = params;
 
   const gstInclusive = true;
@@ -528,11 +539,25 @@ export async function saveBillAtomic(params: {
   const path = `stores/${uid}/bills/${billId}`;
   try {
     const storeSnap = await getDoc(doc(db, 'stores', uid));
-    const liveSeq = storeSnap.exists()
-      ? Math.max(0, Math.floor(Number((storeSnap.data() as { billSequence?: unknown }).billSequence) || 0))
+    const storeData = storeSnap.exists()
+      ? (storeSnap.data() as { billSequence?: unknown; chitthiSequence?: unknown })
+      : null;
+    const liveSeq = storeData
+      ? Math.max(0, Math.floor(Number(storeData.billSequence) || 0))
       : Math.max(0, Math.floor(Number(currentSequence) || 0));
     const freshNextSequence = liveSeq + 1;
     const freshBillNumber = `CC-${String(freshNextSequence).padStart(4, '0')}`;
+
+    const isUdharBill = paymentMethod === 'udhar';
+    const liveChitthiSeq = storeData
+      ? Math.max(0, Math.floor(Number(storeData.chitthiSequence) || 0))
+      : 0;
+    const freshNextChitthiSequence = isUdharBill ? liveChitthiSeq + 1 : undefined;
+    const freshChitthiNo =
+      isUdharBill && freshNextChitthiSequence
+        ? `UC-${String(freshNextChitthiSequence).padStart(4, '0')}`
+        : undefined;
+    const cleanPromiseDate = isUdharBill ? sanitizeString(promiseDate, 20) : '';
 
     const custRef = doc(db, 'stores', uid, 'customers', customerId);
     const liveCustSnap = existingCustomer ? await getDoc(custRef) : null;
@@ -556,11 +581,15 @@ export async function saveBillAtomic(params: {
 
     const batch = writeBatch(db);
 
-    // 1. Update store bill sequence
-    batch.update(doc(db, 'stores', uid), {
+    // 1. Update store bill sequence (and separate Udhar Chitthi sequence when Udhar)
+    const storeUpdate: Record<string, unknown> = {
       billSequence: freshNextSequence,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (freshNextChitthiSequence !== undefined) {
+      storeUpdate.chitthiSequence = freshNextChitthiSequence;
+    }
+    batch.update(doc(db, 'stores', uid), storeUpdate);
 
     // 2. Create or update customer record
     if (hasLiveCustomer) {
@@ -603,8 +632,8 @@ export async function saveBillAtomic(params: {
       }
     }
 
-    // 4. Create immutable bill doc with full GST details
-    batch.set(doc(db, 'stores', uid, 'bills', billId), {
+    // 4. Create immutable bill doc with full GST details (+ Udhar Chitthi fields if Udhar)
+    const billPayload: Record<string, unknown> = {
       ownerId: uid,
       billNumber: freshBillNumber,
       customerId,
@@ -632,10 +661,13 @@ export async function saveBillAtomic(params: {
       language,
       dateKey,
       createdAt: serverTimestamp(),
-    });
+    };
+    if (freshChitthiNo) billPayload.chitthiNo = freshChitthiNo;
+    if (cleanPromiseDate) billPayload.promiseDate = cleanPromiseDate;
+    batch.set(doc(db, 'stores', uid, 'bills', billId), billPayload);
 
     // 5. Create immutable ledger entry
-    batch.set(doc(db, 'stores', uid, 'ledger', ledgerId), {
+    const ledgerPayload: Record<string, unknown> = {
       ownerId: uid,
       customerId,
       customerName: cleanCustomerName,
@@ -648,7 +680,9 @@ export async function saveBillAtomic(params: {
       paymentMethod,
       dateKey,
       createdAt: serverTimestamp(),
-    });
+    };
+    if (freshChitthiNo) ledgerPayload.chitthiNo = freshChitthiNo;
+    batch.set(doc(db, 'stores', uid, 'ledger', ledgerId), ledgerPayload);
 
     await batch.commit();
 
@@ -680,6 +714,8 @@ export async function saveBillAtomic(params: {
       transcript: sanitizeString(transcript, LIMITS.TRANSCRIPT_MAX),
       language,
       dateKey,
+      ...(freshChitthiNo ? { chitthiNo: freshChitthiNo } : {}),
+      ...(cleanPromiseDate ? { promiseDate: cleanPromiseDate } : {}),
     };
 
     const updatedCustomer: Customer = {
@@ -694,7 +730,12 @@ export async function saveBillAtomic(params: {
       udharBalance: freshUpdatedUdhar,
     };
 
-    return { bill, updatedCustomer, nextSequence: freshNextSequence };
+    return {
+      bill,
+      updatedCustomer,
+      nextSequence: freshNextSequence,
+      nextChitthiSequence: freshNextChitthiSequence,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { BookOpen, LogOut, Settings, Volume2, VolumeX } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import {
@@ -35,9 +42,16 @@ import type {
 import { getTodayDateKey, roundMoney } from './lib/validation';
 import { formatIndianDateTime } from './lib/gst';
 import { UI_COPY } from './lib/i18n';
+import {
+  getDisplayIdentity,
+  mapAuthErrorMessage,
+  normalizeUsername,
+  usernameToInternalEmail,
+} from './lib/authHelpers';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ShopBackground } from './components/ShopBackground';
-import { LoginView, StoreSetupView } from './components/AuthGate';
+import { StoreSetupView } from './components/AuthGate';
+import { AuthScreen } from './components/AuthScreen';
 import { StoreSettingsModal } from './components/StoreSettingsModal';
 import { BillingDesk } from './components/BillingDesk';
 import { UdharLedgerView } from './components/UdharLedgerView';
@@ -51,7 +65,9 @@ function CrystalCounterApp() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
+  const [credentialsLoading, setCredentialsLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const registeringRef = useRef(false);
 
   const [store, setStore] = useState<StoreProfile | null>(null);
   const [loadingStore, setLoadingStore] = useState(false);
@@ -119,6 +135,7 @@ function CrystalCounterApp() {
   useEffect(() => {
     if (!authReady) return;
     if (user) {
+      if (registeringRef.current) return;
       void loadWorkspaceData(user.uid);
     } else {
       setStore(null);
@@ -138,6 +155,52 @@ function CrystalCounterApp() {
       setAuthError(err instanceof Error ? err.message : 'Sign-in was cancelled or failed.');
     } finally {
       setAuthLoading(false);
+    }
+  };
+
+  const handleUsernameLogin = async (username: string, password: string) => {
+    setCredentialsLoading(true);
+    setAuthError(null);
+    try {
+      const internalEmail = usernameToInternalEmail(username);
+      await signInWithEmailAndPassword(auth, internalEmail, password);
+    } catch (err) {
+      setAuthError(mapAuthErrorMessage(err, locale));
+    } finally {
+      setCredentialsLoading(false);
+    }
+  };
+
+  const handleUsernameRegister = async (params: {
+    storeName: string;
+    username: string;
+    password: string;
+  }) => {
+    setCredentialsLoading(true);
+    setAuthError(null);
+    registeringRef.current = true;
+    try {
+      const cleanUsername = normalizeUsername(params.username);
+      const internalEmail = usernameToInternalEmail(cleanUsername);
+      const cred = await createUserWithEmailAndPassword(auth, internalEmail, params.password);
+      await createStoreProfile(cred.user.uid, {
+        storeName: params.storeName,
+        ownerName: cleanUsername,
+        username: cleanUsername,
+        phone: '',
+        address: '',
+        upiId: '',
+        gstin: '',
+        gstInclusive: true,
+        defaultLanguage: locale === 'en' ? 'mixed' : locale,
+      });
+      await seedSampleKiranaData(cred.user.uid);
+      await loadWorkspaceData(cred.user.uid);
+    } catch (err) {
+      setAuthError(mapAuthErrorMessage(err, locale));
+    } finally {
+      registeringRef.current = false;
+      setCredentialsLoading(false);
     }
   };
 
@@ -217,16 +280,25 @@ function CrystalCounterApp() {
     isInterState: boolean;
     transcript: string;
     language: LanguageCode;
+    promiseDate?: string;
   }): Promise<Bill> => {
     if (!user || !store) throw new Error('Not signed in.');
-    const { bill, updatedCustomer, nextSequence } = await saveBillAtomic({
+    const { bill, updatedCustomer, nextSequence, nextChitthiSequence } = await saveBillAtomic({
       uid: user.uid,
       currentSequence: store.billSequence,
       ...params,
       productsCatalog: products,
     });
 
-    setStore((prev) => (prev ? { ...prev, billSequence: nextSequence } : prev));
+    setStore((prev) =>
+      prev
+        ? {
+            ...prev,
+            billSequence: nextSequence,
+            ...(nextChitthiSequence !== undefined ? { chitthiSequence: nextChitthiSequence } : {}),
+          }
+        : prev,
+    );
     setBills((prev) => [bill, ...prev]);
     setCustomers((prev) => {
       const exists = prev.some((c) => c.id === updatedCustomer.id);
@@ -342,17 +414,21 @@ function CrystalCounterApp() {
           </div>
         </div>
       ) : !user ? (
-        <LoginView
-          onSignIn={handleSignIn}
-          loading={authLoading}
+        <AuthScreen
+          onGoogleSignIn={handleSignIn}
+          onUsernameLogin={handleUsernameLogin}
+          onUsernameRegister={handleUsernameRegister}
+          googleLoading={authLoading}
+          authLoading={credentialsLoading}
           error={authError}
+          onClearError={() => setAuthError(null)}
           locale={locale}
           onChangeLocale={setLocale}
         />
       ) : !store ? (
         <StoreSetupView
-          defaultOwnerName={user.displayName || ''}
-          userEmail={user.email || ''}
+          defaultOwnerName={user.displayName || getDisplayIdentity(user.email, '')}
+          userEmail={getDisplayIdentity(user.email, user.displayName)}
           onCreateStore={handleCreateStore}
           onSignOut={handleSignOut}
           saving={savingStore}
@@ -498,6 +574,8 @@ function CrystalCounterApp() {
                 uid={user.uid}
                 store={store}
                 customers={customers}
+                bills={bills}
+                locale={locale}
                 initialCustomerId={ledgerFocusCustomerId}
                 onAddCustomer={handleAddCustomer}
                 onDeleteCustomer={handleDeleteCustomer}

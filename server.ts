@@ -28,19 +28,35 @@ INTENTS
 1. Sale: intent = "sale"
    Include customer_name (string or null), items array (each with lowercase English name, numeric qty, unit: "kg" | "g" | "l" | "ml" | "packet" | "piece" | "dozen" | null, and optional price ONLY if clearly spoken), payment_method ("cash" | "upi" | "udhar" | null), transcript (in original language), language ("hi" | "gu" | "en" | "mixed").
 2. Payment received (Udhar settlement): intent = "payment"
-   Include customer_name, numeric amount, payment_method ("cash" | "upi"), transcript, language ("hi" | "gu" | "en" | "mixed").
-3. Unclear / silent / noisy / no items or amount: intent = "error"
-   Include error = "unclear", message_en = "Sorry, I did not understand. Please speak again.", message_hi = "माफ़ कीजिए, मैं समझ नहीं पाया। कृपया फिर से बोलिए।", message_gu = "માફ કરશો, મને સમજાયું નહીં. કૃપા કરીને ફરી બોલો."
+   Include:
+   - customer_name: string (keep as spoken, with clean capitalization)
+   - amount: number or null (if the shopkeeper says the customer paid everything or cleared the dues without a number, return "amount": null and "settle_full": true; if an amount is spoken, return it as a number and "settle_full": false)
+   - settle_full: boolean (true when amount is null / full settlement spoken, false when a specific numeric amount is spoken)
+   - payment_method: "cash" | "upi" | null (use null if not spoken; do NOT guess)
+   - transcript: what you heard, in the original language
+   - language: "hi" | "gu" | "en" | "mixed"
+3. Unclear / silent / noisy / no usable customer name AND no usable item or payment words: intent = "error"
+   Include error = "unclear", transcript (what you heard, if anything), message_en = "Sorry, I did not understand. Please speak again.", message_hi = "माफ़ कीजिए, मैं समझ नहीं पाया। कृपया फिर से बोलिए।", message_gu = "માફ કરશો, મને સમજાયું નહીં. કૃપા કરીને ફરી બોલો."
 
 RULES
 1. Normalize product names to simple English lowercase. Examples: khand / sakkar / ખાંડ / चीनी = sugar; tel / તેલ / तेल = oil; chawal / chokha / ચોખા / चावल = rice; atta / lot / લોટ / आटा = atta; chai patti / cha / ચા / चाय = tea; namak / mithu / મીઠું / नमक = salt; Maggie / maggi / મેગી / मैगी = maggi; dal / દાળ / दाल = dal.
 2. Convert spoken numbers in any language to digits (e.g. "dedh" = 1.5, "dhai" = 2.5, "adhu" / "aadha" = 0.5, "paav" = 0.25 with unit kg, "bey" / "be" / "do" = 2, "tran" / "teen" = 3, "ek" = 1, "so" / "sau" = 100, "pachas" = 50, "baso" = 200).
 3. Do NOT guess or invent prices. Prices come from the database, not from you. Only include a "price" field on an item if the shopkeeper clearly stated a price for that item.
-4. Detect payment words: "udhar", "baki", "khata ma", "ઉધાર", "उधार" = udhar. "cash", "rokda", "રોકડા", "नकद" = cash. "UPI", "PhonePe", "GPay", "Paytm", "online" = upi. If nothing is said for a sale, use null. For payment intent, if payment mode is unmentioned default to "cash".
-5. Detect a customer name from patterns like "RameshBhai", "Sunita ben", "Suresh ji". Keep the name as spoken, with the title. If no name is given, use null. Do not invent one.
-6. Phrases like "lai gya", "le gaya", "laya", "લીધી", "લઈ ગયા", "ले गए", "ली", "liya" mean the customer took the items (a sale). Phrases like "jama karya", "paisa aapya", "पैसे दिए", "जमा", "jama" mean a payment received.
-7. Never ask follow-up questions. Always return the JSON object only.
-8. If only part of the speech is clear, extract the clear items and leave out the unclear ones. Return an error only when nothing usable is found.`;
+4. Detect payment words: "udhar", "baki", "khata ma", "ઉધાર", "उधार" = udhar. "cash", "rokda", "રોકડા", "नकद" = cash. "UPI", "PhonePe", "GPay", "Paytm", "online" = upi. If nothing is said, use null.
+5. Detect a customer name from patterns like "RameshBhai", "Sunita ben", "Suresh ji", "Nirja Patel". Keep the name as spoken, with the title. If no name is given, use null. Do not invent one.
+6. Phrases like "lai gya", "le gaya", "laya", "લીધી", "લઈ ગયા", "ले गए", "ली", "liya" mean the customer took the items (a sale).
+7. Payment phrases (Gujarati, Hindi, Hinglish, English): "chukavani kari didhi", "chukavani kari", "chukavi didhi", "chukvyu", "chukavyu", "paisa chukavi didha", "paisa aapi didha", "paisa pachha aapya", "bharya", "bhari didhu", "jama karya", "jama kiya", "paise diye", "paisa de diye", "hisab chukta", "udhar chukta", "udhar pachhu aapyu", "ચૂકવણી કરી દીધી", "ચૂકવી દીધા", "પૈસા આપી દીધા", "पैसे चुका दिए", "उधार चुका दिया", "hisab clear", "paid", "settled", "paisa aapya", "पैसे दिए", "जमा", "jama".
+   A sentence with a customer name plus ANY of these payment phrases is ALWAYS a "payment" intent, NEVER an error. Return an error only when there is no usable customer name AND no usable item or payment words.
+8. If the shopkeeper says the customer paid everything or cleared the dues without a number, return "amount": null and "settle_full": true. If an amount is spoken, return it as a number and "settle_full": false. Do NOT invent an amount or payment_method.
+9. Never ask follow-up questions. Always return the JSON object only.
+10. If only part of the speech is clear, extract the clear items or payment details and leave out the unclear ones.
+
+EXAMPLES
+Input: "Nirja patel paisa ni chukavani kari didhi"
+Output: {"intent":"payment","customer_name":"Nirja Patel","amount":null,"settle_full":true,"payment_method":null,"transcript":"Nirja patel paisa ni chukavani kari didhi","language":"gu"}
+
+Input: "Ramesh bhai 200 rupiya UPI thi chukavya"
+Output: {"intent":"payment","customer_name":"Ramesh bhai","amount":200,"settle_full":false,"payment_method":"upi","transcript":"Ramesh bhai 200 rupiya UPI thi chukavya","language":"mixed"}`;
 
 const VOICE_RESPONSE_SCHEMA = {
   type: 'object',
@@ -70,6 +86,9 @@ const VOICE_RESPONSE_SCHEMA = {
     },
     amount: {
       type: ['number', 'null'],
+    },
+    settle_full: {
+      type: ['boolean', 'null'],
     },
     payment_method: {
       type: ['string', 'null'],
@@ -111,10 +130,11 @@ function cleanMimeType(raw?: string): string {
   return 'audio/webm';
 }
 
-function buildErrorPayload() {
+function buildErrorPayload(transcript?: string) {
   return {
     intent: 'error' as const,
     error: 'unclear',
+    transcript: transcript ? transcript.trim().slice(0, 600) : undefined,
     message_en: 'Sorry, I did not understand. Please speak again.',
     message_hi: 'माफ़ कीजिए, मैं समझ नहीं पाया। कृपया फिर से बोलिए।',
     message_gu: 'માફ કરશો, મને સમજાયું નહીં. કૃપા કરીને ફરી બોલો.',
@@ -235,13 +255,19 @@ async function startServer() {
       const rawText = interaction.output_text ?? '';
       const parsed = extractJsonObject(rawText);
 
+      const fallbackTranscript = hasText ? body.text!.trim().slice(0, 600) : '';
+      const parsedTranscript =
+        parsed && typeof parsed.transcript === 'string' && parsed.transcript.trim().length > 0
+          ? parsed.transcript.trim().slice(0, 600)
+          : fallbackTranscript;
+
       if (!parsed || !['sale', 'payment', 'error'].includes(String(parsed.intent))) {
-        res.json(buildErrorPayload());
+        res.json(buildErrorPayload(parsedTranscript));
         return;
       }
 
       if (parsed.intent === 'error') {
-        res.json(buildErrorPayload());
+        res.json(buildErrorPayload(parsedTranscript));
         return;
       }
 
@@ -249,30 +275,35 @@ async function startServer() {
         ? String(parsed.language)
         : 'mixed';
 
-      const transcript =
-        typeof parsed.transcript === 'string' && parsed.transcript.trim().length > 0
-          ? parsed.transcript.trim().slice(0, 600)
-          : hasText
-            ? body.text!.trim().slice(0, 600)
-            : '';
+      const transcript = parsedTranscript;
 
       if (parsed.intent === 'payment') {
-        const amount = Number(parsed.amount);
         const customerName =
           typeof parsed.customer_name === 'string' && parsed.customer_name.trim().length > 0
             ? parsed.customer_name.trim().slice(0, 80)
             : '';
 
-        if (!customerName || !Number.isFinite(amount) || amount <= 0) {
-          res.json(buildErrorPayload());
+        if (!customerName) {
+          res.json(buildErrorPayload(transcript));
           return;
         }
 
-        const method = parsed.payment_method === 'upi' ? 'upi' : 'cash';
+        const hasRawAmount =
+          parsed.amount !== null && parsed.amount !== undefined && parsed.amount !== '';
+        const numericAmount = hasRawAmount ? Number(parsed.amount) : NaN;
+        const validAmount = Number.isFinite(numericAmount) && numericAmount > 0;
+        const settleFull = !validAmount || parsed.settle_full === true;
+
+        const method =
+          parsed.payment_method === 'upi' || parsed.payment_method === 'cash'
+            ? parsed.payment_method
+            : null;
+
         res.json({
           intent: 'payment',
           customer_name: customerName,
-          amount,
+          amount: validAmount && !settleFull ? numericAmount : null,
+          settle_full: settleFull,
           payment_method: method,
           transcript,
           language,
@@ -309,7 +340,7 @@ async function startServer() {
         .slice(0, 30);
 
       if (cleanItems.length === 0) {
-        res.json(buildErrorPayload());
+        res.json(buildErrorPayload(transcript));
         return;
       }
 

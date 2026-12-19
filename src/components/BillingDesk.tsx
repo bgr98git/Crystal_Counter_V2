@@ -28,7 +28,12 @@ import type {
   VoicePaymentResult,
   VoiceSaleItem,
 } from '../types/models';
-import { matchCustomerByName, matchProductByName, roundMoney } from '../lib/validation';
+import {
+  getClosestCustomers,
+  matchCustomerByName,
+  matchProductByName,
+  roundMoney,
+} from '../lib/validation';
 import {
   amountToIndianWords,
   calculateBillGst,
@@ -63,6 +68,7 @@ interface BillingDeskProps {
     isInterState: boolean;
     transcript: string;
     language: LanguageCode;
+    promiseDate?: string;
   }) => Promise<Bill>;
   onRecordPayment: (params: {
     customer: Customer;
@@ -133,6 +139,7 @@ export function BillingDesk({
   const [billItems, setBillItems] = useState<BillItem[]>([]);
   const [unmatchedItems, setUnmatchedItems] = useState<UnmatchedItem[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [promiseDate, setPromiseDate] = useState('');
   const [confirmStep, setConfirmStep] = useState(false);
   const [savingBill, setSavingBill] = useState(false);
   const [readyBill, setReadyBill] = useState<Bill | null>(null);
@@ -143,6 +150,12 @@ export function BillingDesk({
   const [paymentCustomerId, setPaymentCustomerId] = useState('');
   const [paymentAmountInput, setPaymentAmountInput] = useState('');
   const [paymentModeInput, setPaymentModeInput] = useState<SettlementMethod>('cash');
+  const [paymentNotFound, setPaymentNotFound] = useState<{
+    spokenName: string;
+    suggestions: Customer[];
+    result: VoicePaymentResult;
+  } | null>(null);
+  const [paymentNoBalanceCustomer, setPaymentNoBalanceCustomer] = useState<Customer | null>(null);
   const [savingPayment, setSavingPayment] = useState(false);
   const [paymentSavedMessage, setPaymentSavedMessage] = useState<string | null>(null);
 
@@ -197,6 +210,8 @@ export function BillingDesk({
     setPaymentSavedMessage(null);
     setConfirmStep(false);
     setPendingPayment(null);
+    setPaymentNotFound(null);
+    setPaymentNoBalanceCustomer(null);
     setBillError(null);
     setBillItems((prev) => {
       const idx = prev.findIndex((i) => i.productId === product.id);
@@ -271,43 +286,87 @@ export function BillingDesk({
     setBillItems([]);
     setUnmatchedItems([]);
     setPaymentMethod('cash');
+    setPromiseDate('');
     setConfirmStep(false);
     setBillError(null);
     setUnclearResult(null);
     setVoiceError(null);
     setLastTranscript('');
     setPendingPayment(null);
+    setPaymentNotFound(null);
+    setPaymentNoBalanceCustomer(null);
     setPaymentSavedMessage(null);
+  };
+
+  const openPaymentConfirmation = (customer: Customer, data: VoicePaymentResult) => {
+    setPaymentNotFound(null);
+    setBillError(null);
+    setPaymentSavedMessage(null);
+
+    if (customer.udharBalance <= 0) {
+      playCounterChime(soundEnabled, 'error');
+      setPendingPayment(null);
+      setPaymentNoBalanceCustomer(customer);
+      return;
+    }
+
+    const prefillAmount =
+      data.settle_full || data.amount === null
+        ? roundMoney(customer.udharBalance)
+        : roundMoney(data.amount);
+
+    setPaymentNoBalanceCustomer(null);
+    setPendingPayment(data);
+    setPaymentCustomerId(customer.id);
+    setPaymentAmountInput(String(prefillAmount));
+    setPaymentModeInput(data.payment_method ?? 'cash');
+    setBillItems([]);
+    setUnmatchedItems([]);
+    setConfirmStep(false);
   };
 
   const applyParsedVoiceResult = (data: VoiceParseResult) => {
     setUnclearResult(null);
     setVoiceError(null);
     setPaymentSavedMessage(null);
+    setPaymentNotFound(null);
+    setPaymentNoBalanceCustomer(null);
     setBillError(null);
 
     if (data.intent === 'error') {
       playCounterChime(soundEnabled, 'error');
+      setLastTranscript(data.transcript ?? '');
       setUnclearResult(data);
       return;
     }
 
-    playCounterChime(soundEnabled, 'success');
     setLastTranscript(data.transcript);
     setLastLanguage(data.language);
 
     if (data.intent === 'payment') {
       const cust = matchCustomerByName(data.customer_name, customers);
-      setPendingPayment(data);
-      setPaymentCustomerId(cust?.id ?? '');
-      setPaymentAmountInput(String(data.amount));
-      setPaymentModeInput(data.payment_method);
-      setBillItems([]);
-      setUnmatchedItems([]);
-      setConfirmStep(false);
+      if (!cust) {
+        playCounterChime(soundEnabled, 'error');
+        setPendingPayment(null);
+        setPaymentNotFound({
+          spokenName: data.customer_name,
+          suggestions: getClosestCustomers(data.customer_name, customers, 4),
+          result: data,
+        });
+        return;
+      }
+      if (cust.udharBalance <= 0) {
+        playCounterChime(soundEnabled, 'error');
+        setPendingPayment(null);
+        setPaymentNoBalanceCustomer(cust);
+        return;
+      }
+      playCounterChime(soundEnabled, 'success');
+      openPaymentConfirmation(cust, data);
       return;
     }
 
+    playCounterChime(soundEnabled, 'success');
     // Sale intent
     setPendingPayment(null);
     setConfirmStep(false);
@@ -367,6 +426,8 @@ export function BillingDesk({
     setProcessingVoice(true);
     setVoiceError(null);
     setUnclearResult(null);
+    setPaymentNotFound(null);
+    setPaymentNoBalanceCustomer(null);
     try {
       const response = await fetch('/api/voice/parse', {
         method: 'POST',
@@ -487,10 +548,12 @@ export function BillingDesk({
         isInterState: false,
         transcript: lastTranscript,
         language: lastLanguage,
+        promiseDate: paymentMethod === 'udhar' ? promiseDate : '',
       });
       playCounterChime(soundEnabled, 'success');
       setReadyBill(created);
       setBillItems([]);
+      setPromiseDate('');
       setConfirmStep(false);
       setCommandText('');
       setLastTranscript('');
@@ -502,11 +565,25 @@ export function BillingDesk({
     }
   };
 
+  const selectedPaymentCustomer = useMemo(
+    () => customers.find((c) => c.id === paymentCustomerId) ?? null,
+    [customers, paymentCustomerId],
+  );
+
+  const parsedPaymentAmount = useMemo(() => {
+    const num = Number(paymentAmountInput);
+    return Number.isFinite(num) && num > 0 ? roundMoney(num) : 0;
+  }, [paymentAmountInput]);
+
   const handleConfirmVoicePayment = async () => {
-    const customer = customers.find((c) => c.id === paymentCustomerId);
+    const customer = selectedPaymentCustomer;
     const amount = Number(paymentAmountInput);
     if (!customer) {
       setBillError('Please select an existing customer to settle their Udhar.');
+      return;
+    }
+    if (customer.udharBalance <= 0) {
+      setBillError('No pending Udhar for this customer.');
       return;
     }
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -610,10 +687,66 @@ export function BillingDesk({
               ))}
             </div>
 
+            {lastTranscript && (
+              <div className="mt-3.5 px-3.5 py-2 rounded-xl bg-[#f6e7c5]/65 border border-[#c9973e]/35 text-sm text-[#241710] flex flex-wrap items-baseline gap-x-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#6e1c24] shrink-0">
+                  AI Heard:
+                </span>
+                <span className="font-hand text-xl text-[#6e1c24]">&ldquo;{lastTranscript}&rdquo;</span>
+              </div>
+            )}
+
             {voiceError && (
               <div className="mt-3.5 flex items-start gap-2 p-3 rounded-xl bg-[#fee2e2] text-[#991b1b] text-sm">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{voiceError}</span>
+              </div>
+            )}
+
+            {paymentNotFound && (
+              <div className="mt-3.5 p-3.5 rounded-xl bg-[#fef3c7] border border-[#f59e0b]/40 text-[#78350f] text-sm space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Customer not found</p>
+                    <p className="text-xs mt-0.5">
+                      No exact match for &ldquo;{paymentNotFound.spokenName}&rdquo;.
+                      {paymentNotFound.suggestions.length > 0
+                        ? ' Choose the closest customer below:'
+                        : ' Add this customer in the Udhar Ledger first.'}
+                    </p>
+                  </div>
+                </div>
+                {paymentNotFound.suggestions.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pl-6">
+                    {paymentNotFound.suggestions.map((cust) => (
+                      <button
+                        key={cust.id}
+                        type="button"
+                        onClick={() => openPaymentConfirmation(cust, paymentNotFound.result)}
+                        className="px-3 py-1.5 rounded-lg bg-white border border-[#d97706]/40 text-xs font-semibold text-[#241710] hover:bg-[#f6e7c5] transition-colors"
+                      >
+                        {cust.name}{' '}
+                        <span className="font-mono text-[#6e1c24]">
+                          ({formatINRFull(cust.udharBalance)})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {paymentNoBalanceCustomer && (
+              <div className="mt-3.5 flex items-start gap-2 p-3.5 rounded-xl bg-[#ecfdf5] border border-[#86efac] text-[#14532d] text-sm">
+                <Check className="w-4 h-4 shrink-0 mt-0.5 text-[#166534]" />
+                <div>
+                  <p className="font-semibold">No pending Udhar for this customer</p>
+                  <p className="text-xs mt-0.5">
+                    {paymentNoBalanceCustomer.name} currently has a balance of{' '}
+                    <span className="font-mono">{formatINRFull(0)}</span>.
+                  </p>
+                </div>
               </div>
             )}
 
@@ -679,7 +812,7 @@ export function BillingDesk({
                   )}
 
                   {pendingPayment ? (
-                    /* Voice Udhar Payment Slip */
+                    /* Voice Udhar Payment Confirmation Slip */
                     <div className="space-y-4">
                       <div className="grid sm:grid-cols-2 gap-4">
                         <label className="block">
@@ -688,7 +821,18 @@ export function BillingDesk({
                           </span>
                           <select
                             value={paymentCustomerId}
-                            onChange={(e) => setPaymentCustomerId(e.target.value)}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              setPaymentCustomerId(nextId);
+                              setBillError(null);
+                              const nextCust = customers.find((c) => c.id === nextId);
+                              if (
+                                nextCust &&
+                                (pendingPayment.settle_full || pendingPayment.amount === null)
+                              ) {
+                                setPaymentAmountInput(String(roundMoney(nextCust.udharBalance)));
+                              }
+                            }}
                             className="w-full px-3.5 py-2.5 rounded-lg bg-white border paper-rule text-sm focus:outline-none focus:ring-2 focus:ring-[#c9973e]/50"
                           >
                             <option value="">Select customer...</option>
@@ -702,6 +846,11 @@ export function BillingDesk({
                         <label className="block">
                           <span className="text-xs font-semibold text-[#665142] block mb-1">
                             Amount Received (₹)
+                            {(pendingPayment.settle_full || pendingPayment.amount === null) && (
+                              <span className="ml-1.5 text-[#166534] font-normal">
+                                (Full balance prefilled)
+                              </span>
+                            )}
                           </span>
                           <input
                             type="number"
@@ -714,22 +863,79 @@ export function BillingDesk({
                         </label>
                       </div>
 
-                      <div className="inline-flex gap-2">
-                        {(['cash', 'upi'] as SettlementMethod[]).map((mode) => (
-                          <button
-                            key={mode}
-                            type="button"
-                            onClick={() => setPaymentModeInput(mode)}
-                            className={`px-4 py-2 rounded-lg text-sm font-semibold border transition-colors ${
-                              paymentModeInput === mode
-                                ? 'bg-[#166534] text-white border-[#166534]'
-                                : 'bg-white text-[#241710] paper-rule hover:bg-[#f2e8d4]'
-                            }`}
-                          >
-                            {mode === 'cash' ? copy.cash : copy.upi}
-                          </button>
-                        ))}
+                      <div className="space-y-1.5">
+                        <span className="text-xs font-semibold text-[#665142] block">
+                          Payment Method
+                          {pendingPayment.payment_method === null && (
+                            <span className="ml-1.5 font-normal text-[#8c7b6d]">
+                              (Cash preselected — switch to UPI if paid online)
+                            </span>
+                          )}
+                        </span>
+                        <div className="inline-flex gap-2">
+                          {(['cash', 'upi'] as SettlementMethod[]).map((mode) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => setPaymentModeInput(mode)}
+                              className={`px-4 py-2 rounded-lg text-sm font-semibold border transition-colors ${
+                                paymentModeInput === mode
+                                  ? 'bg-[#166534] text-white border-[#166534]'
+                                  : 'bg-white text-[#241710] paper-rule hover:bg-[#f2e8d4]'
+                              }`}
+                            >
+                              {mode === 'cash' ? copy.cash : copy.upi}
+                            </button>
+                          ))}
+                        </div>
                       </div>
+
+                      {selectedPaymentCustomer && (
+                        selectedPaymentCustomer.udharBalance <= 0 ? (
+                          <div className="p-3.5 rounded-xl bg-[#ecfdf5] border border-[#86efac] text-[#14532d] text-sm font-medium">
+                            No pending Udhar for this customer ({selectedPaymentCustomer.name}).
+                          </div>
+                        ) : (
+                          <div className="p-4 rounded-xl bg-[#f6e7c5]/75 border border-[#c9973e] space-y-1.5 text-sm">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-[#6e1c24]">
+                              Confirm Payment Settlement
+                            </p>
+                            <div className="flex justify-between">
+                              <span className="text-[#665142]">Customer</span>
+                              <span className="font-semibold">{selectedPaymentCustomer.name}</span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-[#665142]">Payment Method</span>
+                              <span className="font-semibold uppercase">{paymentModeInput}</span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-[#665142]">Balance Before</span>
+                              <span className="font-mono tabular">
+                                {formatINRFull(selectedPaymentCustomer.udharBalance)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-[#665142]">Amount Received</span>
+                              <span className="font-mono tabular text-[#166534] font-semibold">
+                                -{formatINRFull(parsedPaymentAmount)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between pt-1.5 border-t border-[#c9973e]/40 font-semibold">
+                              <span>Balance After</span>
+                              <span className="font-mono tabular">
+                                {formatINRFull(
+                                  Math.max(
+                                    0,
+                                    roundMoney(
+                                      selectedPaymentCustomer.udharBalance - parsedPaymentAmount,
+                                    ),
+                                  ),
+                                )}
+                              </span>
+                            </div>
+                          </div>
+                        )
+                      )}
 
                       {billError && (
                         <p className="text-sm text-[#991b1b] bg-[#fee2e2] p-3 rounded-lg">
@@ -740,18 +946,25 @@ export function BillingDesk({
                       <div className="flex items-center gap-3 pt-1">
                         <button
                           type="button"
-                          disabled={savingPayment}
+                          disabled={
+                            savingPayment ||
+                            !selectedPaymentCustomer ||
+                            selectedPaymentCustomer.udharBalance <= 0
+                          }
                           onClick={() => void handleConfirmVoicePayment()}
                           className="px-6 py-2.5 rounded-xl bg-[#166534] text-white text-sm font-semibold hover:bg-[#14532d] disabled:opacity-60"
                         >
-                          {savingPayment ? 'Saving...' : 'Confirm & Record Payment'}
+                          {savingPayment ? 'Saving...' : 'Confirm'}
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPendingPayment(null)}
-                          className="px-4 py-2.5 rounded-xl bg-white border paper-rule text-sm text-[#665142]"
+                          onClick={() => {
+                            setPendingPayment(null);
+                            setBillError(null);
+                          }}
+                          className="px-4 py-2.5 rounded-xl bg-white border paper-rule text-sm text-[#665142] hover:bg-[#f2e8d4]"
                         >
-                          Switch to Bill
+                          Cancel
                         </button>
                       </div>
                     </div>
@@ -1074,6 +1287,17 @@ export function BillingDesk({
                                 {formatINRFull(gstCalc.sgstTotal)} · Grand Total:{' '}
                                 {formatINRFull(gstCalc.grandTotal)}
                               </p>
+                              {paymentMethod === 'udhar' && (
+                                <label className="flex flex-wrap items-center gap-2 pt-2 text-xs font-semibold text-[#6e1c24]">
+                                  <span>Promise to pay by (optional):</span>
+                                  <input
+                                    type="date"
+                                    value={promiseDate}
+                                    onChange={(e) => setPromiseDate(e.target.value)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-white border border-[#c9973e] text-xs font-mono text-[#241710] focus:outline-none focus:ring-2 focus:ring-[#c9973e]/50"
+                                  />
+                                </label>
+                              )}
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               <button

@@ -132,20 +132,166 @@ export function matchProductByName(spokenName: string, products: Product[]): Pro
   return null;
 }
 
+const HONORIFIC_WORDS = new Set([
+  'bhai',
+  'ben',
+  'behn',
+  'bahen',
+  'ji',
+  'kaka',
+  'mama',
+  'mami',
+  'fua',
+  'uncle',
+  'aunty',
+  'aunt',
+  'sir',
+  'madam',
+  'mr',
+  'mrs',
+  'ms',
+  'shri',
+  'shree',
+]);
+
+const HONORIFIC_SUFFIXES = ['bhaiji', 'benji', 'bahen', 'bhai', 'behn', 'ben', 'ji'];
+
+function stripHonorificsFromToken(token: string): string {
+  if (HONORIFIC_WORDS.has(token)) return '';
+  for (const suffix of HONORIFIC_SUFFIXES) {
+    if (token.endsWith(suffix) && token.length - suffix.length >= 3) {
+      return token.slice(0, -suffix.length);
+    }
+  }
+  return token;
+}
+
+function getCoreNameTokens(raw: string): string[] {
+  return normalizeText(raw)
+    .replace(/[.,]/g, ' ')
+    .split(/\s+/)
+    .map(stripHonorificsFromToken)
+    .filter(Boolean);
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (a.length === 0) return b.length;
+  if (b.length === 0) return a.length;
+
+  const prev = new Array<number>(b.length + 1);
+  const curr = new Array<number>(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+function stringSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const maxLen = Math.max(a.length, b.length);
+  return (maxLen - levenshteinDistance(a, b)) / maxLen;
+}
+
+function scoreCustomerMatch(spokenName: string, customerName: string): number {
+  const qCompact = normalizeText(spokenName).replace(/[\s.,]+/g, '');
+  const cCompact = normalizeText(customerName).replace(/[\s.,]+/g, '');
+  if (!qCompact || !cCompact) return 0;
+
+  if (qCompact === cCompact) return 1;
+
+  const qTokens = getCoreNameTokens(spokenName);
+  const cTokens = getCoreNameTokens(customerName);
+  const qCore = qTokens.join('');
+  const cCore = cTokens.join('');
+
+  if (qCore && cCore && qCore === cCore) return 0.97;
+
+  // Substring match when core first names align (avoids surname-only false matches)
+  const qFirst = qTokens[0] || qCompact;
+  const cFirst = cTokens[0] || cCompact;
+  const firstSim = stringSimilarity(qFirst, cFirst);
+
+  if (qCore && cCore) {
+    if (
+      qCore.length >= 3 &&
+      cCore.length >= 3 &&
+      (cCore.includes(qCore) || qCore.includes(cCore)) &&
+      firstSim >= 0.7
+    ) {
+      return 0.9;
+    }
+  }
+
+  // First name matches strongly (e.g. "Nirja" -> "Nirja Patel", "Nirjaben" -> "Nirja Patel")
+  if (firstSim >= 0.8) {
+    if (qTokens.length >= 2 && cTokens.length >= 2) {
+      const restQ = qTokens.slice(1).join('');
+      const restC = cTokens.slice(1).join('');
+      const restSim = stringSimilarity(restQ, restC);
+      return 0.65 * firstSim + 0.35 * restSim;
+    }
+    return Math.max(0.84, firstSim * 0.9);
+  }
+
+  // Full-name edit distance fallback (small typos)
+  const fullSim = qCore && cCore ? stringSimilarity(qCore, cCore) : stringSimilarity(qCompact, cCompact);
+  const tokenBest =
+    qTokens.length > 0 && cTokens.length > 0
+      ? qTokens.reduce((sum, qt) => {
+          const best = Math.max(...cTokens.map((ct) => stringSimilarity(qt, ct)));
+          return sum + best;
+        }, 0) / qTokens.length
+      : 0;
+
+  // Weight first-name similarity heavily so a shared surname like "Patel" alone never auto-matches
+  return Math.max(fullSim * 0.85, firstSim * 0.65 + tokenBest * 0.35);
+}
+
 /**
- * Matches a spoken customer name against existing Firestore customers.
+ * Returns customers ranked by fuzzy, case-insensitive, honorific-aware similarity.
+ */
+export function getClosestCustomers(
+  spokenName: string,
+  customers: Customer[],
+  limit = 4,
+): Customer[] {
+  if (!spokenName.trim() || customers.length === 0) return [];
+  return [...customers]
+    .map((customer) => ({
+      customer,
+      score: scoreCustomerMatch(spokenName, customer.name),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((entry) => entry.customer);
+}
+
+/**
+ * Matches a spoken customer name against existing Firestore customers using fuzzy,
+ * case-insensitive, honorific-aware matching (e.g. "Nirja Patel", "nirja patel", "Nirjaben Patel").
  */
 export function matchCustomerByName(spokenName: string, customers: Customer[]): Customer | null {
-  const query = normalizeText(spokenName).replace(/\s+/g, '');
-  if (!query) return null;
+  if (!spokenName.trim() || customers.length === 0) return null;
+
+  let bestCustomer: Customer | null = null;
+  let bestScore = 0;
 
   for (const c of customers) {
-    const cname = normalizeText(c.name).replace(/\s+/g, '');
-    if (cname === query) return c;
+    const score = scoreCustomerMatch(spokenName, c.name);
+    if (score > bestScore) {
+      bestScore = score;
+      bestCustomer = c;
+    }
   }
-  for (const c of customers) {
-    const cname = normalizeText(c.name).replace(/\s+/g, '');
-    if (cname.includes(query) || query.includes(cname)) return c;
-  }
-  return null;
+
+  return bestScore >= 0.72 ? bestCustomer : null;
 }
