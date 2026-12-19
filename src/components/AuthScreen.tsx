@@ -8,7 +8,7 @@ import {
   normalizeUsername,
 } from '../lib/authHelpers';
 
-const MASCOT_SRC = '/assets/aistudio/image_a98bb75d.png';
+const MASCOT_SRC = '/assets/aistudio/image_c21c8ef9.png';
 
 interface AuthScreenProps {
   onGoogleSignIn: () => Promise<void>;
