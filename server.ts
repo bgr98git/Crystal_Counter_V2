@@ -616,7 +616,11 @@ async function startServer() {
     const distPath = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distPath)) {
       app.use(express.static(distPath));
-      app.get('/{*splat}', (_req: Request, res: Response) => {
+      app.get('*', (req: Request, res: Response) => {
+        if (req.path === '/api' || req.path.startsWith('/api/')) {
+          res.status(404).json({ error: 'API route not found.' });
+          return;
+        }
         res.sendFile(path.join(distPath, 'index.html'));
       });
     }
