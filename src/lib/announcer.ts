@@ -17,7 +17,8 @@ export type AnnounceEventKey =
   | 'query_customer_pending'
   | 'query_customer_settled'
   | 'query_customer_not_found'
-  | 'query_customer_no_records';
+  | 'query_customer_no_records'
+  | 'product_not_found';
 
 export interface AnnounceParams {
   amount?: number;
@@ -44,6 +45,7 @@ const FIXED_PREWARM_EVENTS: AnnounceEventKey[] = [
   'bill_printed',
   'chitthi_downloaded',
   'not_understood',
+  'product_not_found',
 ];
 
 let currentLocale: UiLocale = 'en';
@@ -150,7 +152,7 @@ function stopAllActivePlayback(): void {
   }
 }
 
-function playSoftChime(isGentleError = false): void {
+function playSoftChime(mode: 'success' | 'error' | 'alert' = 'success'): void {
   try {
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -160,7 +162,7 @@ function playSoftChime(isGentleError = false): void {
     osc.connect(gain);
     gain.connect(ctx.destination);
 
-    if (isGentleError) {
+    if (mode === 'error') {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(340, now);
       osc.frequency.setValueAtTime(280, now + 0.11);
@@ -169,6 +171,16 @@ function playSoftChime(isGentleError = false): void {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
       osc.start(now);
       osc.stop(now + 0.26);
+    } else if (mode === 'alert') {
+      // Softer gentle two-tone warning chime (distinct from success chime)
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440, now); // A4
+      osc.frequency.setValueAtTime(392, now + 0.12); // G4
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.055, now + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      osc.start(now);
+      osc.stop(now + 0.32);
     } else {
       // Soft two-note Paytm/GPay-inspired soundbox chime
       osc.type = 'triangle';
@@ -529,6 +541,11 @@ function buildAnnouncementText(
       if (locale === 'hi') return 'इस ग्राहक का कोई उधार रिकॉर्ड नहीं है।';
       if (locale === 'gu') return 'આ ગ્રાહકનો કોઈ ઉધાર રેકોર્ડ નથી.';
       return 'No Udhar records for this customer.';
+
+    case 'product_not_found':
+      if (locale === 'hi') return 'यह प्रोडक्ट आपकी दुकान में नहीं है।';
+      if (locale === 'gu') return 'આ પ્રોડક્ટ તમારી દુકાનમાં નથી.';
+      return 'Product not found in your store.';
   }
 }
 
@@ -637,7 +654,13 @@ export function announce(eventKey: AnnounceEventKey, params?: AnnounceParams): v
   const seq = announcementSeq;
 
   // Play soft chime immediately inside the user gesture context (also unlocks AudioContext)
-  playSoftChime(eventKey === 'not_understood');
+  const chimeMode =
+    eventKey === 'product_not_found'
+      ? 'alert'
+      : eventKey === 'not_understood'
+        ? 'error'
+        : 'success';
+  playSoftChime(chimeMode);
 
   const hasSpeech = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 

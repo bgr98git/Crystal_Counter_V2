@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertTriangle, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { Product, UnitType } from '../types/models';
 import { ALLOWED_UNITS } from '../lib/validation';
@@ -32,6 +32,12 @@ interface ProductsViewProps {
   onDelete: (productId: string) => Promise<void>;
   onLoadSamples: () => Promise<void>;
   seeding: boolean;
+  prefillProduct?: {
+    name: string;
+    aliases?: string;
+    unit?: UnitType | null;
+  } | null;
+  onClearPrefill?: () => void;
 }
 
 const LOW_STOCK_THRESHOLD = 10;
@@ -43,6 +49,8 @@ export function ProductsView({
   onDelete,
   onLoadSamples,
   seeding,
+  prefillProduct,
+  onClearPrefill,
 }: ProductsViewProps) {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('All');
@@ -58,6 +66,24 @@ export function ProductsView({
   const [category, setCategory] = useState('Grains & Staples');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!prefillProduct) return;
+    setEditingId(null);
+    setName(prefillProduct.name);
+    setAliases(prefillProduct.aliases ?? '');
+    setUnit(
+      prefillProduct.unit && ALLOWED_UNITS.includes(prefillProduct.unit)
+        ? prefillProduct.unit
+        : 'kg',
+    );
+    setPrice('');
+    setStock('50');
+    setCategory('General');
+    setError(null);
+    setFormOpen(true);
+    onClearPrefill?.();
+  }, [prefillProduct, onClearPrefill]);
 
   const categories = useMemo(() => {
     const set = new Set<string>(products.map((p) => p.category || 'General'));

@@ -23,6 +23,7 @@ import type {
   SettlementMethod,
   StoreProfile,
   UiLocale,
+  UnitType,
   VoiceErrorResult,
   VoiceParseResult,
   VoicePaymentResult,
@@ -30,6 +31,7 @@ import type {
   VoiceSaleItem,
 } from '../types/models';
 import {
+  findOriginalSpokenWord,
   getClosestCustomers,
   matchCustomerByName,
   matchProductByName,
@@ -46,6 +48,10 @@ import {
 import { playCounterChime, UI_COPY } from '../lib/i18n';
 import { BillReadyModal } from './BillReadyModal';
 import { UdharSummaryPanel } from './UdharSummaryPanel';
+import {
+  ProductNotFoundPanel,
+  type MissingProductItem,
+} from './ProductNotFoundPanel';
 import {
   buildUnitMismatchWarning,
   checkUnrealisticLine,
@@ -91,6 +97,15 @@ interface BillingDeskProps {
   onOpenLedgerForCustomer: (customerId: string) => void;
   onLoadSamples: () => Promise<void>;
   seeding: boolean;
+  onOpenAddProductForMissing?: (payload: {
+    name: string;
+    aliases: string;
+    unit: UnitType | null;
+    transcript: string;
+  }) => void;
+  retryTranscript?: string | null;
+  retryProductAdded?: boolean;
+  onDismissRetry?: () => void;
 }
 
 const EXAMPLE_COMMANDS = [
@@ -128,6 +143,10 @@ export function BillingDesk({
   onOpenLedgerForCustomer,
   onLoadSamples,
   seeding,
+  onOpenAddProductForMissing,
+  retryTranscript,
+  retryProductAdded,
+  onDismissRetry,
 }: BillingDeskProps) {
   const copy = UI_COPY[locale];
 
@@ -176,6 +195,18 @@ export function BillingDesk({
   const [savingPayment, setSavingPayment] = useState(false);
   const [paymentSavedMessage, setPaymentSavedMessage] = useState<string | null>(null);
   const [activeQueryResult, setActiveQueryResult] = useState<VoiceQueryResult | null>(null);
+  const [missingProductModal, setMissingProductModal] = useState<{
+    missingItems: MissingProductItem[];
+    foundItems: BillItem[];
+    qtyNotes: Record<string, { text: string; approx?: boolean }>;
+    mismatches: Record<string, QuantityWarning>;
+    customerName: string | null;
+    customerPhone: string;
+    customerGstin: string;
+    paymentMethod: PaymentMethod | null;
+    transcript: string;
+    language: LanguageCode;
+  } | null>(null);
 
   // Quick product search
   const [productSearch, setProductSearch] = useState('');
@@ -507,24 +538,15 @@ export function BillingDesk({
       return;
     }
 
-    playCounterChime(soundEnabled, 'success');
-    // Sale intent
-    setPendingPayment(null);
-    setConfirmStep(false);
-    if (data.customer_name) {
-      const cust = matchCustomerByName(data.customer_name, customers);
-      setCustomerName(cust ? cust.name : data.customer_name);
-      if (cust?.phone) setCustomerPhone(cust.phone);
-      if (cust?.gstin) setCustomerGstin(cust.gstin);
-    }
-    if (data.payment_method) {
-      setPaymentMethod(data.payment_method);
-    }
-
+    // Sale intent: match every item strictly against the store catalogue first
     const newBillLines: BillItem[] = [];
-    const newUnmatched: UnmatchedItem[] = [];
+    const newMissingItems: MissingProductItem[] = [];
     const newQtyNotes: Record<string, { text: string; approx?: boolean }> = {};
     const newMismatches: Record<string, QuantityWarning> = {};
+
+    const resolvedCustomer = data.customer_name
+      ? matchCustomerByName(data.customer_name, customers)
+      : null;
 
     for (const spoken of data.items) {
       const found = matchProductByName(spoken.name, products);
@@ -565,15 +587,52 @@ export function BillingDesk({
           });
         }
       } else {
-        newUnmatched.push({
-          ...spoken,
+        newMissingItems.push({
           tempId: `um_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          englishName: spoken.name,
+          originalWord: findOriginalSpokenWord(spoken.name, data.transcript),
+          qty: spoken.qty,
+          unit: spoken.unit,
         });
       }
     }
 
+    // If ANY item is missing from the store catalogue, do NOT open bill confirmation or save anything.
+    if (newMissingItems.length > 0) {
+      announce('product_not_found');
+      setPendingPayment(null);
+      setConfirmStep(false);
+      setMissingProductModal({
+        missingItems: newMissingItems,
+        foundItems: newBillLines.slice(0, 30),
+        qtyNotes: newQtyNotes,
+        mismatches: newMismatches,
+        customerName: resolvedCustomer ? resolvedCustomer.name : data.customer_name,
+        customerPhone: resolvedCustomer?.phone || '',
+        customerGstin: resolvedCustomer?.gstin || '',
+        paymentMethod: data.payment_method,
+        transcript: data.transcript,
+        language: data.language,
+      });
+      return;
+    }
+
+    // All items found — keep exact existing sale flow untouched
+    playCounterChime(soundEnabled, 'success');
+    setMissingProductModal(null);
+    setPendingPayment(null);
+    setConfirmStep(false);
+    if (data.customer_name) {
+      setCustomerName(resolvedCustomer ? resolvedCustomer.name : data.customer_name);
+      if (resolvedCustomer?.phone) setCustomerPhone(resolvedCustomer.phone);
+      if (resolvedCustomer?.gstin) setCustomerGstin(resolvedCustomer.gstin);
+    }
+    if (data.payment_method) {
+      setPaymentMethod(data.payment_method);
+    }
+
     setBillItems(newBillLines.slice(0, 30));
-    setUnmatchedItems(newUnmatched);
+    setUnmatchedItems([]);
     setQuantityNotes(newQtyNotes);
     setUnitMismatchWarnings(newMismatches);
     setApprovedQtyOverrides({});
@@ -858,6 +917,56 @@ export function BillingDesk({
                 </button>
               ))}
             </div>
+
+            {retryTranscript && (
+              <div className="mt-3.5 px-3.5 py-2.5 rounded-xl bg-[#ecfdf5] border border-[#86efac] text-[#14532d] text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="font-semibold">
+                    {retryProductAdded
+                      ? locale === 'hi'
+                        ? 'प्रोडक्ट जुड़ गया! पिछली कमांड दोबारा चलाएं:'
+                        : locale === 'gu'
+                          ? 'પ્રોડક્ટ ઉમેરાઈ ગયો! છેલ્લી કમાન્ડ ફરી ચલાવો:'
+                          : 'Product added! Retry your last command:'
+                      : locale === 'hi'
+                        ? 'पिछली कमांड दोबारा चलाएं:'
+                        : locale === 'gu'
+                          ? 'છેલ્લી કમાન્ડ ફરી ચલાવો:'
+                          : 'Retry your last command:'}
+                  </p>
+                  <p className="font-hand text-lg text-[#166534] truncate">
+                    &ldquo;{retryTranscript}&rdquo;
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={processingVoice}
+                    onClick={() => {
+                      const cmd = retryTranscript;
+                      setCommandText(cmd);
+                      onDismissRetry?.();
+                      void sendToGemini({ text: cmd });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#166534] text-white text-xs font-semibold hover:bg-[#14532d] disabled:opacity-60 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {locale === 'hi'
+                      ? 'पिछली कमांड दोहराएं'
+                      : locale === 'gu'
+                        ? 'છેલ્લી કમાન્ડ ફરી ચલાવો'
+                        : 'Retry last command'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDismissRetry?.()}
+                    className="px-2 py-1 text-xs font-medium text-[#166534] hover:underline"
+                  >
+                    {locale === 'hi' ? 'बंद करें' : locale === 'gu' ? 'બંધ કરો' : 'Dismiss'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {lastTranscript && (
               <div className="mt-3.5 px-3.5 py-2 rounded-xl bg-[#f6e7c5]/65 border border-[#c9973e]/35 text-sm text-[#241710] flex flex-wrap items-baseline gap-x-2">
@@ -1731,6 +1840,72 @@ export function BillingDesk({
               language: activeQueryResult.language,
             });
           }}
+        />
+      )}
+
+      {/* Product Not Found in Catalogue Panel */}
+      {missingProductModal && (
+        <ProductNotFoundPanel
+          missingItems={missingProductModal.missingItems}
+          foundItems={missingProductModal.foundItems}
+          transcript={missingProductModal.transcript}
+          locale={locale}
+          onAddToCatalogue={(item) => {
+            const formattedName =
+              item.englishName.charAt(0).toUpperCase() + item.englishName.slice(1);
+            const alias =
+              item.originalWord &&
+              item.originalWord.toLowerCase() !== item.englishName.toLowerCase()
+                ? item.originalWord
+                : '';
+            const transcriptToRetry = missingProductModal.transcript;
+            setMissingProductModal(null);
+            onOpenAddProductForMissing?.({
+              name: formattedName,
+              aliases: alias,
+              unit: item.unit,
+              transcript: transcriptToRetry,
+            });
+          }}
+          onContinueWithoutMissing={() => {
+            const modal = missingProductModal;
+            setMissingProductModal(null);
+            if (modal.foundItems.length === 0) return;
+            setPendingPayment(null);
+            if (modal.customerName) setCustomerName(modal.customerName);
+            if (modal.customerPhone) setCustomerPhone(modal.customerPhone);
+            if (modal.customerGstin) setCustomerGstin(modal.customerGstin);
+            if (modal.paymentMethod) setPaymentMethod(modal.paymentMethod);
+            setLastTranscript(modal.transcript);
+            setLastLanguage(modal.language);
+            setBillItems(modal.foundItems);
+            setUnmatchedItems([]);
+            setQuantityNotes(modal.qtyNotes);
+            setUnitMismatchWarnings(modal.mismatches);
+            setApprovedQtyOverrides({});
+            const hasWarnings =
+              Object.keys(modal.mismatches).length > 0 ||
+              modal.foundItems.some((it) => {
+                const prod = products.find((p) => p.id === it.productId);
+                return Boolean(
+                  checkUnrealisticLine({
+                    productId: it.productId,
+                    productName: it.name,
+                    qty: it.qty,
+                    unit: it.unit,
+                    price: it.price,
+                    stock: prod?.stock,
+                    locale,
+                  }),
+                );
+              });
+            setConfirmStep(!hasWarnings);
+          }}
+          onSpeakAgain={() => {
+            setMissingProductModal(null);
+            void startRecording();
+          }}
+          onClose={() => setMissingProductModal(null)}
         />
       )}
     </>

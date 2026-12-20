@@ -93,6 +93,14 @@ function CrystalCounterApp() {
   const [showPublicAbout, setShowPublicAbout] = useState(false);
   const [ledgerFocusCustomerId, setLedgerFocusCustomerId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [prefillProduct, setPrefillProduct] = useState<{
+    name: string;
+    aliases?: string;
+    unit?: UnitType | null;
+  } | null>(null);
+  const [pendingRetryTranscript, setPendingRetryTranscript] = useState<string | null>(null);
+  const [retryProductAdded, setRetryProductAdded] = useState(false);
+  const addingFromMissingRef = useRef(false);
 
   // Header controls: live clock, UI locale, sound toggle (persisted in localStorage)
   const [now, setNow] = useState(() => new Date());
@@ -372,6 +380,11 @@ function CrystalCounterApp() {
     if (!user) return;
     const created = await addProduct(user.uid, input);
     setProducts((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+    if (addingFromMissingRef.current) {
+      addingFromMissingRef.current = false;
+      setRetryProductAdded(true);
+      setActiveTab('counter');
+    }
   };
 
   const handleUpdateProduct = async (
@@ -619,6 +632,23 @@ function CrystalCounterApp() {
                 onOpenLedgerForCustomer={openLedgerForCustomer}
                 onLoadSamples={handleLoadSamples}
                 seeding={seeding}
+                onOpenAddProductForMissing={(payload) => {
+                  addingFromMissingRef.current = true;
+                  setRetryProductAdded(false);
+                  setPendingRetryTranscript(payload.transcript);
+                  setPrefillProduct({
+                    name: payload.name,
+                    aliases: payload.aliases,
+                    unit: payload.unit,
+                  });
+                  setActiveTab('products');
+                }}
+                retryTranscript={pendingRetryTranscript}
+                retryProductAdded={retryProductAdded}
+                onDismissRetry={() => {
+                  setPendingRetryTranscript(null);
+                  setRetryProductAdded(false);
+                }}
               />
             )}
 
@@ -656,6 +686,8 @@ function CrystalCounterApp() {
                 onDelete={handleDeleteProduct}
                 onLoadSamples={handleLoadSamples}
                 seeding={seeding}
+                prefillProduct={prefillProduct}
+                onClearPrefill={() => setPrefillProduct(null)}
               />
             )}
 
