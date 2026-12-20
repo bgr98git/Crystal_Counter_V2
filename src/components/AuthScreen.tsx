@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookOpen, Eye, EyeOff, Loader2, LogIn } from 'lucide-react';
 import type { UiLocale } from '../types/models';
 import { UI_COPY } from '../lib/i18n';
@@ -8,6 +8,7 @@ import {
   normalizeUsername,
 } from '../lib/authHelpers';
 
+const MASCOT_VIDEO_SRC = '/assets/aistudio/Character_welcoming_with_namaste_ce703315.mp4';
 const MASCOT_SRC = '/assets/aistudio/image_c21c8ef9.png';
 
 interface AuthScreenProps {
@@ -44,6 +45,59 @@ export function AuthScreen({
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoEndedRef = useRef(false);
+  const videoFailedRef = useRef(false);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || videoFailedRef.current || videoEndedRef.current) return;
+
+    let listenersAttached = false;
+
+    const removeUnlockListeners = () => {
+      if (!listenersAttached) return;
+      listenersAttached = false;
+      window.removeEventListener('click', handleFirstInteraction, true);
+      window.removeEventListener('keydown', handleFirstInteraction, true);
+      window.removeEventListener('touchstart', handleFirstInteraction, true);
+    };
+
+    const handleFirstInteraction = () => {
+      removeUnlockListeners();
+      const el = videoRef.current;
+      if (!el || videoEndedRef.current || videoFailedRef.current) return;
+      el.muted = false;
+      void el.play().catch(() => {
+        // Ignore if browser still prevents playback
+      });
+    };
+
+    const attachUnlockListeners = () => {
+      if (listenersAttached || videoEndedRef.current || videoFailedRef.current) return;
+      listenersAttached = true;
+      window.addEventListener('click', handleFirstInteraction, { capture: true, once: true });
+      window.addEventListener('keydown', handleFirstInteraction, { capture: true, once: true });
+      window.addEventListener('touchstart', handleFirstInteraction, {
+        capture: true,
+        once: true,
+        passive: true,
+      });
+    };
+
+    video.muted = false;
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        attachUnlockListeners();
+      });
+    }
+
+    return () => {
+      removeUnlockListeners();
+    };
+  }, []);
 
   // Login fields
   const [loginUsername, setLoginUsername] = useState('');
@@ -160,11 +214,31 @@ export function AuthScreen({
                   'radial-gradient(circle, rgba(230,186,98,0.55) 0%, rgba(110,28,36,0.22) 55%, transparent 75%)',
               }}
             />
-            <img
-              src={MASCOT_SRC}
-              alt="Crystal Counter friendly shopkeeper mascot welcoming you"
-              className="relative w-full h-auto rounded-3xl object-contain mix-blend-lighten drop-shadow-[0_20px_35px_rgba(0,0,0,0.65)]"
-            />
+            {videoFailed ? (
+              <img
+                src={MASCOT_SRC}
+                alt="Crystal Counter friendly shopkeeper mascot welcoming you"
+                className="relative w-full h-auto rounded-3xl object-contain mix-blend-lighten drop-shadow-[0_20px_35px_rgba(0,0,0,0.65)]"
+              />
+            ) : (
+              <div className="relative w-full rounded-3xl overflow-hidden mix-blend-lighten drop-shadow-[0_20px_35px_rgba(0,0,0,0.65)]">
+                <video
+                  ref={videoRef}
+                  src={MASCOT_VIDEO_SRC}
+                  autoPlay
+                  playsInline
+                  preload="auto"
+                  onEnded={() => {
+                    videoEndedRef.current = true;
+                  }}
+                  onError={() => {
+                    videoFailedRef.current = true;
+                    setVideoFailed(true);
+                  }}
+                  className="block w-full h-auto object-contain rounded-3xl"
+                />
+              </div>
+            )}
           </div>
           <p className="font-hand text-2xl text-[#f6e7c5] mt-1 tracking-wide">
             Namaste! Welcome to your digital munim ji
