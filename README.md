@@ -1,4 +1,4 @@
-# 🪔 Crystal Counter
+# 💥Crystal Counter
 
 ### AI-Powered Voice Billing & Digital Udhar (Bahi Khata) Management System for Local Shopkeepers
 
