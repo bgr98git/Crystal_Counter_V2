@@ -67,6 +67,7 @@ import { TodaysSummaryView } from './components/TodaysSummaryView';
 import { DashboardView } from './components/DashboardView';
 import { ProductsView } from './components/ProductsView';
 import { AboutPage } from './components/AboutPage';
+import { Footer } from './components/Footer';
 
 type AppTab = 'counter' | 'udhar' | 'today' | 'dashboard' | 'products' | 'about';
 
@@ -477,14 +478,19 @@ function CrystalCounterApp() {
           />
         )
       ) : !store ? (
-        <StoreSetupView
-          defaultOwnerName={user.displayName || getDisplayIdentity(user.email, '')}
-          userEmail={getDisplayIdentity(user.email, user.displayName)}
-          onCreateStore={handleCreateStore}
-          onSignOut={handleSignOut}
-          saving={savingStore}
-          error={storeError}
-        />
+        <div className="relative z-10 min-h-screen flex flex-col">
+          <div className="flex-1">
+            <StoreSetupView
+              defaultOwnerName={user.displayName || getDisplayIdentity(user.email, '')}
+              userEmail={getDisplayIdentity(user.email, user.displayName)}
+              onCreateStore={handleCreateStore}
+              onSignOut={handleSignOut}
+              saving={savingStore}
+              error={storeError}
+            />
+          </div>
+          <Footer locale={locale} />
+        </div>
       ) : (
         <div className="relative z-10 min-h-screen flex flex-col">
           {/* Global Premium Header */}
@@ -699,6 +705,8 @@ function CrystalCounterApp() {
               />
             )}
           </main>
+
+          <Footer locale={locale} />
 
           {settingsOpen && (
             <StoreSettingsModal

@@ -7,6 +7,7 @@ import {
   isValidUsername,
   normalizeUsername,
 } from '../lib/authHelpers';
+import { Footer } from './Footer';
 
 const MASCOT_VIDEO_SRC = '/assets/aistudio/Character_welcoming_with_namaste_ce703315.mp4';
 const MASCOT_SRC = '/assets/aistudio/image_c21c8ef9.png';
@@ -174,7 +175,8 @@ export function AuthScreen({
   };
 
   return (
-    <div className="relative z-10 min-h-screen flex flex-col items-center justify-center px-4 py-8">
+    <div className="relative z-10 min-h-screen flex flex-col">
+      <div className="flex-1 flex flex-col items-center justify-center px-4 py-8">
       {/* Language pill switcher above clipboard */}
       <div className="mb-6 inline-flex items-center gap-1 p-1 rounded-full bg-[#1d1008]/90 border border-[#c9973e]/40 shadow-lg">
         {(
@@ -504,6 +506,9 @@ export function AuthScreen({
           {locale === 'hi' ? 'हमारे बारे में (About Us)' : locale === 'gu' ? 'અમારા વિશે (About Us)' : 'About Us'}
         </button>
       )}
+      </div>
+
+      <Footer locale={locale} />
     </div>
   );
 }

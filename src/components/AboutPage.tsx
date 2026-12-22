@@ -36,6 +36,7 @@ import {
   type AboutFeatureItem,
   type AboutStepItem,
 } from '../config/aboutConfig';
+import { Footer } from './Footer';
 
 interface AboutPageProps {
   locale: UiLocale;
@@ -690,6 +691,8 @@ export function AboutPage({
           <p className="text-[11px] text-[#c9973e] mt-1 font-mono">© {year} Crystal Counter</p>
         </footer>
       </div>
+
+      {!isSignedIn && <Footer locale={locale} />}
     </div>
   );
 }
